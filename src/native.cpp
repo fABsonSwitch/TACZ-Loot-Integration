@@ -59,7 +59,7 @@ class Probe {
     bool hooked=false;
 public:
     static Probe& instance(){static Probe p;return p;}
-    bool load(){self=ll::mod::NativeMod::current();return self!=nullptr;}
+    bool load(){self=ll::mod::NativeMod::current().get();return self!=nullptr;}
     bool enable(){
         budget=64;
         if(!ll::mod::ModManagerRegistry::getInstance().hasMod("tacz")){
