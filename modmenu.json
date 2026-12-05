@@ -45,7 +45,7 @@
               },
               {
                 "key": "debug_logging",
-                "label": "Debug no-reward logging"
+                "label": "Debug generation and capacity logging"
               },
               {
                 "key": "restore_defaults_on_restart",

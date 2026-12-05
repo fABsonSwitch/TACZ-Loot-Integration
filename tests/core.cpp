@@ -29,6 +29,9 @@ int main(){
  zero.gunChance=0;zero.ammoChance=50;int half=0;for(int i=0;i<10000;++i)half+=plan(p,zero,true,false,false,27,rng).outcome==Outcome::Ready;CHECK(half>4700&&half<5300);
  Registry large=r;for(int i=0;i<500;++i){auto id="pack"+std::to_string(i);large.ammo.push_back({id+":ammo",1+i%64});large.guns.push_back({id+":gun",id+":ammo","SEMI",false});}
  Prepared big(large);CHECK(big.valid&&big.starterReady);int largeGuns=0;for(int i=0;i<100000;++i){auto x=plan(big,s,true,false,false,27,rng);CHECK(x.outcome==Outcome::Ready);auto const& a=x.rewards.back();CHECK(a.count==big.registry.ammo[big.ammoById.at(a.id)].limit);largeGuns+=x.rewards.size()==2;}CHECK(largeGuns>850&&largeGuns<1150);
+ Registry low;low.ammo.push_back({"test:single",1});low.guns.push_back({"test:one","test:single","SEMI",false});Prepared single(low);
+ auto lowAmmo=plan(single,{0},true,false,false,1,rng);CHECK(lowAmmo.outcome==Outcome::Ready&&lowAmmo.rewards.back().count==1);
+ auto lowGun=plan(single,{100},true,false,false,2,rng);CHECK(lowGun.outcome==Outcome::Ready&&lowGun.rewards.size()==2&&lowGun.rewards.back().count==1&&lowGun.rewards.back().id=="test:single");
  r.guns[0].ammo="test:low";CHECK(plan(Prepared(r),s,true,true,false,27,rng).outcome==Outcome::InvalidRegistry);
  r.guns.push_back(r.guns[0]);CHECK(!Prepared(r).valid);CHECK(!valid({-1}));CHECK(!valid({101}));
  std::cout<<"PASS core: 25,000 starter rolls; 100,000 regular rolls; guns="<<g<<" guaranteed full ammo="<<a<<"; 1,000 forced matched pairs; chest paths passed; 100,000 expanded-pool rolls guns="<<largeGuns<<"\n";

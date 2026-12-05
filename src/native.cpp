@@ -27,6 +27,10 @@
 #include "mc/deps/nbt/IntTag.h"
 #include "mc/deps/nbt/FloatTag.h"
 #include "loot.hpp"
+#include "eligibility.hpp"
+#include "mc/world/level/block/actor/RandomizableBlockActorContainerBase.h"
+#include "mc/entity/components_json_legacy/ContainerComponent.h"
+#include "mc/world/level/levelgen/feature/BonusChestFeature.h"
 #include "registry.hpp"
 #include "mc/world/item/SaveContext.h"
 namespace tli {
@@ -40,6 +44,14 @@ Config config;
 std::vector<std::string> customTables;
 std::atomic<unsigned> budget{128};
 std::atomic<bool> fault{false};
+// Scoped evidence from documented deferred-loot entry points.
+thread_local DeferredClaim* pending=nullptr;
+thread_local bool* bonusPlacement=nullptr;
+struct PendingScope {
+    DeferredClaim claim; DeferredClaim* previous;
+    PendingScope(Level& level,Container& c,std::string_view table):claim{&level,&c,table},previous(pending){pending=&claim;}
+    ~PendingScope(){pending=previous;}
+};
 thread_local bool insideFill=false;
 struct FillGuard { FillGuard(){insideFill=true;} ~FillGuard(){insideFill=false;} };
 using FillSignature=void(*)(Level&,Container&,Random&,std::string const&,DimensionType,Actor*);
@@ -82,8 +94,9 @@ std::vector<int> vacancies(std::vector<ItemStack> const& slots,int minSlot){
 }
 // Only merge plain, identical vanilla items; never alter tools, tagged items, TACZ items,
 // Lootr markers, or nonidentical aux values. Stage in copies before changing the container.
-void compactVanilla(std::vector<ItemStack>& slots,int minSlot,int need,std::array<bool,27>& touched){
-    for(int j=int(slots.size())-1;j>=minSlot&&int(vacancies(slots,minSlot).size())<need;--j){
+void compactVanilla(std::vector<ItemStack>& slots,int minSlot,int need,std::vector<bool>& touched){
+    int free=int(vacancies(slots,minSlot).size());
+    for(int j=int(slots.size())-1;j>=minSlot&&free<need;--j){
         auto& donor=slots[j];if(empty(donor)||donor.mUserData)continue;
         auto name=donor.getTypeName();if(!name.starts_with("minecraft:")||!donor.isStackable())continue;
         for(int i=0;i<j;++i){
@@ -91,33 +104,35 @@ void compactVanilla(std::vector<ItemStack>& slots,int minSlot,int need,std::arra
             if(empty(target)||target.mUserData||!target.isStackable()||target.getTypeName()!=name||target.getAuxValue()!=donor.getAuxValue()||!target.hasSameUserData(donor))continue;
             int total=int(target.mCount)+int(donor.mCount);
             if(total>int(target.getMaxStackSize())||total>int(donor.getMaxStackSize()))continue;
-            target.set(total);donor=ItemStack{};touched[i]=touched[j]=true;break;
+            target.set(total);donor=ItemStack{};touched[i]=touched[j]=true;++free;break;
         }
     }
 }
-void writeLoot(Container& container,std::string const& table,Actor* actor){
-    if(container.getContainerSize()!=27)return; // first experiment: single containers only
+void writeLoot(Container& container,std::string const& table,FillEvidence evidence){
+    int size=container.getContainerSize();
+    if(size!=evidence.slots)return;
     bool bonus=table=="loot_tables/chests/spawn_bonus_chest.json";
     int free=0,first=-1,markers=0;std::string marker;bool existingTacz=false;
-    for(int i=0;i<27;++i){auto const& item=container.getItem(i);if(empty(item)){++free;continue;}
+    for(int i=0;i<size;++i){auto const& item=container.getItem(i);if(empty(item)){++free;continue;}
         if(first<0)first=i;
         auto name=item.getTypeName();if(name.starts_with("lootr:")){marker=name;++markers;}
         if(name.starts_with("tacz:"))existingTacz=true;
     }
-    bool lootr=markers==1;
-    // Observed native vanilla path has an actor; observed Lootr hopper path has one marker and no actor.
-    // Reject unmarked automation and unknown/custom paths for this first writer.
-    if(markers>1||existingTacz||(!actor&&!lootr)||(actor&&lootr)||(lootr&&bonus!=(marker=="lootr:spawn_bonus_chest"))){
-        if(logSample())self->getLogger().info("[loot-write] skipped ambiguous/existing items table={} actor={} marker={}",table,actor!=nullptr,marker);
+    evidence.after=size-free;evidence.markers=markers;evidence.markerMatches=markerMatches(table,marker);evidence.existingTacz=existingTacz;
+    auto eligibility=classify(evidence);
+    bool lootr=eligibility==Eligibility::Lootr;
+    if(eligibility!=Eligibility::Shared&&!lootr){
+        if(logSample())self->getLogger().info("[loot-write] skipped reason={} table={} actor={} marker={} deferred={} pending-table={} before={} after={} slots={}",reason(eligibility),table,evidence.actor,marker,evidence.deferred,pending?pending->table:std::string_view{},evidence.before,evidence.after,size);
         return;
     }
+    if(config.debug&&logSample())self->getLogger().info("[loot-write] eligible context={} table={} actor={} marker={} before={} after={} slots={} gun%={} ammo%={}",reason(eligibility),table,evidence.actor,marker,evidence.before,evidence.after,size,settings.gunChance,settings.ammoChance);
     thread_local std::mt19937 rng(std::random_device{}());
     // Plan independently of space so bonus compaction can reserve space without rerolling.
-    auto result=plan(*prepared,settings,true,bonus,false,27,rng);
+    auto result=plan(*prepared,settings,true,bonus,false,size,rng);
     if(result.outcome!=Outcome::Ready){if(config.debug&&logSample())self->getLogger().info("[loot-write] no reward table={} free={} marker={}",table,free,marker);return;}
-    std::vector<ItemStack> original;original.reserve(27);
-    for(int i=0;i<27;++i)original.emplace_back(container.getItem(i));
-    auto proposed=original;std::array<bool,27> touched{};
+    std::vector<ItemStack> original;original.reserve(size);
+    for(int i=0;i<size;++i)original.emplace_back(container.getItem(i));
+    auto proposed=original;std::vector<bool> touched(size,false);
     // Do not put newly injected items before the first original occupied slot in Lootr's
     // temporary chest: its hopper takes the first available item before the JS copy step.
     int minSlot=lootr?std::max(0,first+1):0;
@@ -126,12 +141,13 @@ void writeLoot(Container& container,std::string const& table,Actor* actor){
     auto freeSlots=vacancies(proposed,minSlot);
     // If a rare regular gun cannot fit alongside its ammo, prioritize the ammo.
     // Do not do this for starters: the pistol and ammunition are an atomic pair.
-    if(!bonus&&result.rewards.size()==2&&int(freeSlots.size())<need){
+    auto fit=fitRewards(bonus,lootr,int(result.rewards.size()),int(freeSlots.size()));
+    if(fit.dropGun){
         result.rewards.erase(result.rewards.begin());
-        --need;
         if(logSample())self->getLogger().warn("[loot-write] gun skipped to prioritize guaranteed ammo table={}",table);
     }
-    if(int(freeSlots.size())<need){if(logSample())self->getLogger().warn("[loot-write] insufficient space; no changes table={} free={} available={} need={}",table,free,freeSlots.size(),need);return;}
+    if(!fit.rewards){if(logSample())self->getLogger().warn("[loot-write] insufficient space; no changes table={} free={} available={} need={}",table,free,freeSlots.size(),need);return;}
+    if(config.debug&&logSample())self->getLogger().info("[loot-write] capacity table={} free={} available={} planned={} compacted={}",table,free,freeSlots.size(),result.rewards.size(),std::count(touched.begin(),touched.end(),true));
     std::vector<ItemStack> candidates;
     for(std::size_t i=0;i<result.rewards.size();++i){
         auto stack=makeCandidate(result.rewards[i]);
@@ -149,22 +165,61 @@ void writeLoot(Container& container,std::string const& table,Actor* actor){
     }
     for(std::size_t i=0;i<candidates.size();++i){auto slot=freeSlots[i];proposed[slot]=std::move(candidates[i]);touched[slot]=true;}
     // Verify the source still matches the captured generation before writing anything.
-    for(int i=0;i<27;++i)if(!same(container.getItem(i),original[i])){
+    if(container.getContainerSize()!=size)return;
+    for(int i=0;i<size;++i)if(!same(container.getItem(i),original[i])){
         if(logSample())self->getLogger().warn("[loot-write] container changed during preparation; skipped {}",table);return;
     }
-    std::array<bool,27> attempted{};bool ok=true;
+    std::vector<bool> attempted(size,false);bool ok=true;
     try{
-        for(int i=0;i<27;++i)if(touched[i]){attempted[i]=true;container.setItem(i,proposed[i]);}
-        for(int i=0;i<27;++i)if(!same(container.getItem(i),proposed[i])){ok=false;break;}
+        for(int i=0;i<size;++i)if(touched[i]){if(container.getContainerSize()!=size){ok=false;break;}attempted[i]=true;container.setItem(i,proposed[i]);}
+        if(container.getContainerSize()!=size)ok=false;
+        if(ok)for(int i=0;i<size;++i)if(!same(container.getItem(i),proposed[i])){ok=false;break;}
     }catch(...){ok=false;}
     if(!ok){
         fault=true;bool restored=true;
-        try{for(int i=0;i<27;++i)if(attempted[i])container.setItem(i,original[i]);
-            for(int i=0;i<27;++i)if(!same(container.getItem(i),original[i]))restored=false;
+        try{if(container.getContainerSize()!=size)restored=false;
+            else{for(int i=0;i<size;++i)if(attempted[i]){if(container.getContainerSize()!=size){restored=false;break;}container.setItem(i,original[i]);}
+            if(container.getContainerSize()!=size)restored=false;
+            if(restored)for(int i=0;i<size;++i)if(!same(container.getItem(i),original[i]))restored=false;}
         }catch(...){restored=false;}
         self->getLogger().error("[loot-write] readback failed table={} rollback={} writer disabled; do not use this test world",table,restored);return;
     }
-    if(logSample())for(auto const& reward:result.rewards)self->getLogger().info("[loot-write] ADDED table={} id={} count={} marker={} actor={} (source container, copy/sync not yet verified)",table,reward.id,reward.count,marker,actor!=nullptr);
+    if(logSample())for(auto const& reward:result.rewards)self->getLogger().info("[loot-write] ADDED table={} id={} count={} marker={} actor={} context={} (native readback passed; Lootr copy/sync not verified)",table,reward.id,reward.count,marker,evidence.actor,reason(eligibility));
+}
+// Signatures from the pinned v26.60.12 headers, not private offsets.
+using BlockUnpackSignature=void(RandomizableBlockActorContainerBase::*)(Level&,Container&,DimensionType,Actor*);
+static_assert(std::is_same_v<decltype(&RandomizableBlockActorContainerBase::unPackLootTable),BlockUnpackSignature>);
+LL_TYPE_INSTANCE_HOOK(BlockUnpackProbe,ll::memory::HookPriority::Normal,RandomizableBlockActorContainerBase,&RandomizableBlockActorContainerBase::unPackLootTable,void,Level& level,Container& container,DimensionType dimension,Actor* actor){
+    // Copy before the engine clears its deferred table. A same-container nested
+    // call must not create a second claim for the same generation.
+    if(insideFill||fault.load()||!prepared||!self||(pending&&pending->level==&level&&pending->container==&container)){
+        origin(level,container,dimension,actor);return;
+    }
+    if(mLootTable.get().empty()){origin(level,container,dimension,actor);return;}
+    auto const table=mLootTable.get();
+    PendingScope scope(level,container,table);
+    origin(level,container,dimension,actor);
+}
+using EntityUnpackSignature=void(ContainerComponent::*)(Level&,DimensionType,Actor&);
+static_assert(std::is_same_v<decltype(&ContainerComponent::unpackLootTable),EntityUnpackSignature>);
+LL_TYPE_INSTANCE_HOOK(EntityUnpackProbe,ll::memory::HookPriority::Normal,ContainerComponent,&ContainerComponent::unpackLootTable,void,Level& level,DimensionType dimension,Actor& owner){
+    if(insideFill||fault.load()||!prepared||!self){origin(level,dimension,owner);return;}
+    Container& container=mContainer.get();
+    if(pending&&pending->level==&level&&pending->container==&container){origin(level,dimension,owner);return;}
+    if(mLootTable.get().empty()){origin(level,dimension,owner);return;}
+    auto const table=mLootTable.get();
+    PendingScope scope(level,container,table);
+    origin(level,dimension,owner);
+}
+// The bonus feature can generate directly rather than deferring until first open.
+// Scope the exact bonus table to the engine's placement call, not arbitrary /loot.
+using BonusPlaceSignature=bool(BonusChestFeature::*)(BlockSource&,BlockPos const&,Random&) const;
+static_assert(std::is_same_v<decltype(&BonusChestFeature::$place),BonusPlaceSignature>);
+LL_TYPE_INSTANCE_HOOK(BonusPlaceProbe,ll::memory::HookPriority::Normal,BonusChestFeature,&BonusChestFeature::$place,bool,BlockSource& region,BlockPos const& pos,Random& random){
+    if(insideFill||bonusPlacement||fault.load()||!prepared||!self)return origin(region,pos,random);
+    bool claimed=false;
+    struct Scope{bool* old;explicit Scope(bool& value):old(bonusPlacement){bonusPlacement=&value;}~Scope(){bonusPlacement=old;}} scope(claimed);
+    return origin(region,pos,random);
 }
 LL_TYPE_STATIC_HOOK(LootFillProbe,ll::memory::HookPriority::Normal,Util::LootTableUtils,&Util::LootTableUtils::fillContainer,void,Level& level,Container& container,Random& random,std::string const& table,DimensionType dimension,Actor* actor){
     bool standard=table.starts_with("loot_tables/chests/");
@@ -178,17 +233,27 @@ LL_TYPE_STATIC_HOOK(LootFillProbe,ll::memory::HookPriority::Normal,Util::LootTab
     auto mod=taczMod.lock();
     if(!mod||mod->getState()!=ll::mod::Mod::State::Enabled){origin(level,container,random,table,dimension,actor);return;}
     FillGuard guard;
-    // Require a fresh empty source, before vanilla's own generation. No reroll of a
-    // populated chest. Engine fill lifecycle is not a durable per-player receipt.
-    bool fresh=container.getContainerSize()==27;
-    if(fresh)for(int i=0;i<27;++i)if(!empty(container.getItem(i))){fresh=false;break;}
+    // An explicit loot-table path alone cannot distinguish scripted /loot fills
+    // into player storage. Require the same pending deferred table/container or
+    // the previously observed exact Lootr marker-backed generation path.
+    FillEvidence evidence; evidence.host=true;evidence.path=true;evidence.actor=actor!=nullptr;
+    evidence.slots=container.getContainerSize();
+    evidence.deferred=pending&&pending->matches(&level,&container,table);
+    if(evidence.deferred)evidence.repeated=!pending->claim();
+    if(bonus&&bonusPlacement){evidence.deferred=true;evidence.repeated=evidence.repeated||*bonusPlacement;*bonusPlacement=true;}
+    if(evidence.slots==27||evidence.slots==54){
+        for(int i=0;i<evidence.slots;++i)if(!empty(container.getItem(i)))++evidence.before;
+    }
     origin(level,container,random,table,dimension,actor);
-    if(!fresh){if(logSample())self->getLogger().info("[loot-write] skipped nonempty or unsupported source table={}",table);return;}
-    try{writeLoot(container,table,actor);}catch(std::exception const& e){fault=true;self->getLogger().error("[loot-write] exception {}; writer disabled",e.what());}catch(...){fault=true;self->getLogger().error("[loot-write] unknown exception; writer disabled");}
+    if(evidence.before||evidence.repeated||(evidence.slots!=27&&evidence.slots!=54)){
+        auto why=evidence.before?Eligibility::Preexisting:evidence.repeated?Eligibility::Repeated:Eligibility::BadSize;
+        if(logSample())self->getLogger().info("[loot-write] skipped reason={} table={} before={} slots={} deferred={}",reason(why),table,evidence.before,evidence.slots,evidence.deferred);return;
+    }
+    try{writeLoot(container,table,evidence);}catch(std::exception const& e){fault=true;self->getLogger().error("[loot-write] exception {}; writer disabled",e.what());}catch(...){fault=true;self->getLogger().error("[loot-write] unknown exception; writer disabled");}
 }
 } // namespace
 class Probe {
-    bool hooked=false;
+    bool hooked=false, blockHooked=false, entityHooked=false, bonusHooked=false;
 public:
     static Probe& instance(){static Probe p;return p;}
     bool load(){self=ll::mod::NativeMod::current().get();return self!=nullptr;}
@@ -216,13 +281,19 @@ public:
                     if(validLootPath(line)&&std::find(customTables.begin(),customTables.end(),line)==customTables.end())customTables.push_back(line);
                 }
             }
+            blockHooked=BlockUnpackProbe::hook()==0;
+            entityHooked=EntityUnpackProbe::hook()==0;
+            bonusHooked=BonusPlaceProbe::hook()==0;
             hooked=LootFillProbe::hook()==0;
-            self->getLogger().info("TACZ Loot Integration 1.0.0-dev.4: EXPERIMENTAL writer hook={} guns={} ammo={} regular gun%={} ammo%={} full-stack=true matching=true custom-tables={}",hooked,prepared->guns.size(),prepared->ammo.size(),settings.gunChance,settings.ammoChance,customTables.size());
+            if(!hooked){if(bonusHooked){BonusPlaceProbe::unhook();bonusHooked=false;}if(entityHooked){EntityUnpackProbe::unhook();entityHooked=false;}if(blockHooked){BlockUnpackProbe::unhook();blockHooked=false;}}
+            self->getLogger().info("[loot-write] provenance hooks block={} entity={} bonus={}",blockHooked,entityHooked,bonusHooked);
+            if(!blockHooked)self->getLogger().warn("[loot-write] deferred block hook unavailable; unmarked block fills may be skipped");
+            self->getLogger().info("TACZ Loot Integration 1.0.0-dev.5: EXPERIMENTAL writer hook={} guns={} ammo={} regular gun%={} ammo%={} full-stack=true matching=true custom-tables={}",hooked,prepared->guns.size(),prepared->ammo.size(),settings.gunChance,settings.ammoChance,customTables.size());
             return hooked;
-        }catch(std::exception const& e){prepared.reset();self->getLogger().error("[loot-write] startup check failed: {}; inactive",e.what());return true;}
+        }catch(std::exception const& e){disable();prepared.reset();self->getLogger().error("[loot-write] startup check failed: {}; inactive",e.what());return true;}
     }
-    bool disable(){fault=true;if(hooked){LootFillProbe::unhook();hooked=false;}return true;}
-    bool unload(){if(hooked)return false;prepared.reset();customTables.clear();taczMod.reset();self=nullptr;return true;}
+    bool disable(){fault=true;if(hooked){LootFillProbe::unhook();hooked=false;}if(bonusHooked){BonusPlaceProbe::unhook();bonusHooked=false;}if(entityHooked){EntityUnpackProbe::unhook();entityHooked=false;}if(blockHooked){BlockUnpackProbe::unhook();blockHooked=false;}return true;}
+    bool unload(){if(hooked||blockHooked||entityHooked||bonusHooked)return false;prepared.reset();customTables.clear();taczMod.reset();self=nullptr;return true;}
 };
 } // namespace tli
 LL_REGISTER_MOD(tli::Probe,tli::Probe::instance());
