@@ -182,7 +182,7 @@ Config readConfig(fs::path const& mod,Log const& warn){
         if(j.contains("restore_defaults_on_restart")&&j["restore_defaults_on_restart"].is_boolean()&&j["restore_defaults_on_restart"].get<bool>()){
             atomicWrite(path,defaults());return c;
         }
-        auto prob=[&](char const* k,double def){if(!j.contains(k))return def;if(!j[k].is_number()){warn(std::string("invalid config ")+k);return def;}auto n=j[k].get<double>();return std::isfinite(n)?std::clamp(n,0.,100.):def;};
+        auto prob=[&](char const* k,double def){if(!j.contains(k))return def;if(!j[k].is_number()){warn(std::string("invalid config ")+k);return def;}auto n=j[k].get<double>();if(!std::isfinite(n)){warn(std::string("non-finite config ")+k);return def;}if(n<0||n>100)warn(std::string("clamped config ")+k);return std::clamp(n,0.,100.);};
         auto flag=[&](char const* k,bool def){if(!j.contains(k))return def;if(!j[k].is_boolean()){warn(std::string("invalid config ")+k);return def;}return j[k].get<bool>();};
         c.loot.gunChance=prob("gun_spawn_chance",1);c.loot.ammoChance=prob("ammo_spawn_chance",100);c.loot.starter=flag("guaranteed_starter_pistol",true);c.additional=flag("include_additional_gunpacks",true);c.vanilla=flag("vanilla_chest_loot",true);c.custom=flag("custom_addon_chest_loot",true);c.debug=flag("debug_logging",false);
     }catch(std::exception const& e){warn(std::string("config not loaded; defaults used; existing file retained: ")+e.what());}

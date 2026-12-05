@@ -42,14 +42,15 @@ inline bool starterValid(Registry const& r) {
 }
 struct Prepared {
     Registry registry;
-    std::vector<std::size_t> guns, ammo;
+    std::vector<std::size_t> guns, ammo, gunAmmo;
     std::unordered_map<std::string,std::size_t> ammoById;
     std::array<std::size_t,5> starters{};
     bool valid=false, starterReady=false;
     explicit Prepared(Registry r):registry(std::move(r)) {
         valid=uniqueRegistry(registry); if(!valid)return;
+        ammo.reserve(registry.ammo.size());ammoById.reserve(registry.ammo.size());guns.reserve(registry.guns.size());gunAmmo.reserve(registry.guns.size());
         for(std::size_t i=0;i<registry.ammo.size();++i){ammo.push_back(i);ammoById.emplace(registry.ammo[i].id,i);}
-        for(std::size_t i=0;i<registry.guns.size();++i)if(ammoById.contains(registry.guns[i].ammo))guns.push_back(i);
+        for(std::size_t i=0;i<registry.guns.size();++i){auto a=ammoById.find(registry.guns[i].ammo);if(a!=ammoById.end()){guns.push_back(i);gunAmmo.push_back(a->second);}}
         starterReady=starterValid(registry);
         if(starterReady)for(std::size_t i=0;i<whitelist.size();++i)starters[i]=std::find_if(registry.guns.begin(),registry.guns.end(),[&](auto const& g){return g.id==whitelist[i].first;})-registry.guns.begin();
     }
@@ -85,8 +86,9 @@ template<class RNG> Plan plan(Prepared const& p,Settings s,bool eligible,bool bo
     }else{
         if(p.ammo.empty())return {Outcome::InvalidRegistry,{}};
         if(roll(s.gunChance,rng)&&!p.guns.empty()){
-            auto const& g=p.registry.guns[p.guns[choose(p.guns.size(),rng)]];
-            auto const& a=p.registry.ammo[p.ammoById.at(g.ammo)];
+            auto selected=choose(p.guns.size(),rng);
+            auto const& g=p.registry.guns[p.guns[selected]];
+            auto const& a=p.registry.ammo[p.gunAmmo[selected]];
             rewards={gunReward(g),ammoReward(a.id,a.limit)};
         }else if(roll(s.ammoChance,rng)){
             auto const& a=p.registry.ammo[p.ammo[choose(p.ammo.size(),rng)]];

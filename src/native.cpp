@@ -1,4 +1,4 @@
-// EXPERIMENTAL inventory writer. Use disposable worlds only.
+// Release candidate: validate native call paths in disposable worlds before production use.
 #include <atomic>
 #include <type_traits>
 #include <string>
@@ -89,17 +89,22 @@ std::optional<ItemStack> makeCandidate(Reward const& r){
     stack.serverInitNetId();
     return stack;
 }
-std::vector<int> vacancies(std::vector<ItemStack> const& slots,int minSlot){
-    std::vector<int> out;for(int i=minSlot;i<int(slots.size());++i)if(empty(slots[i]))out.push_back(i);return out;
+struct Vacancies {
+    std::array<int,54> slots{};std::size_t used=0;
+    std::size_t size() const{return used;}
+    int operator[](std::size_t i) const{return slots[i];}
+};
+Vacancies vacancies(std::vector<ItemStack> const& slots,int minSlot){
+    Vacancies out;for(int i=minSlot;i<int(slots.size());++i)if(empty(slots[i]))out.slots[out.used++]=i;return out;
 }
 // Only merge plain, identical vanilla items; never alter tools, tagged items, TACZ items,
 // Lootr markers, or nonidentical aux values. Stage in copies before changing the container.
-void compactVanilla(std::vector<ItemStack>& slots,int minSlot,int need,std::vector<bool>& touched){
+void compactVanilla(std::vector<ItemStack>& slots,int minSlot,int need,std::array<bool,54>& touched){
     int free=int(vacancies(slots,minSlot).size());
     for(int j=int(slots.size())-1;j>=minSlot&&free<need;--j){
         auto& donor=slots[j];if(empty(donor)||donor.mUserData)continue;
         auto name=donor.getTypeName();if(!name.starts_with("minecraft:")||!donor.isStackable())continue;
-        for(int i=0;i<j;++i){
+        for(int i=minSlot;i<j;++i){
             auto& target=slots[i];
             if(empty(target)||target.mUserData||!target.isStackable()||target.getTypeName()!=name||target.getAuxValue()!=donor.getAuxValue()||!target.hasSameUserData(donor))continue;
             int total=int(target.mCount)+int(donor.mCount);
@@ -110,7 +115,7 @@ void compactVanilla(std::vector<ItemStack>& slots,int minSlot,int need,std::vect
 }
 void writeLoot(Container& container,std::string const& table,FillEvidence evidence){
     int size=container.getContainerSize();
-    if(size!=evidence.slots)return;
+    if(size!=evidence.slots||(size!=27&&size!=54))return;
     bool bonus=table=="loot_tables/chests/spawn_bonus_chest.json";
     int free=0,first=-1,markers=0;std::string marker;bool existingTacz=false;
     for(int i=0;i<size;++i){auto const& item=container.getItem(i);if(empty(item)){++free;continue;}
@@ -122,7 +127,7 @@ void writeLoot(Container& container,std::string const& table,FillEvidence eviden
     auto eligibility=classify(evidence);
     bool lootr=eligibility==Eligibility::Lootr;
     if(eligibility!=Eligibility::Shared&&!lootr){
-        if(logSample())self->getLogger().info("[loot-write] skipped reason={} table={} actor={} marker={} deferred={} pending-table={} before={} after={} slots={}",reason(eligibility),table,evidence.actor,marker,evidence.deferred,pending?pending->table:std::string_view{},evidence.before,evidence.after,size);
+        if(config.debug&&logSample())self->getLogger().info("[loot-write] skipped reason={} table={} actor={} marker={} deferred={} pending-table={} before={} after={} slots={}",reason(eligibility),table,evidence.actor,marker,evidence.deferred,pending?pending->table:std::string_view{},evidence.before,evidence.after,size);
         return;
     }
     if(config.debug&&logSample())self->getLogger().info("[loot-write] eligible context={} table={} actor={} marker={} before={} after={} slots={} gun%={} ammo%={}",reason(eligibility),table,evidence.actor,marker,evidence.before,evidence.after,size,settings.gunChance,settings.ammoChance);
@@ -132,13 +137,15 @@ void writeLoot(Container& container,std::string const& table,FillEvidence eviden
     if(result.outcome!=Outcome::Ready){if(config.debug&&logSample())self->getLogger().info("[loot-write] no reward table={} free={} marker={}",table,free,marker);return;}
     std::vector<ItemStack> original;original.reserve(size);
     for(int i=0;i<size;++i)original.emplace_back(container.getItem(i));
-    auto proposed=original;std::vector<bool> touched(size,false);
+    std::vector<ItemStack> proposed;std::array<bool,54> touched{};
     // Do not put newly injected items before the first original occupied slot in Lootr's
     // temporary chest: its hopper takes the first available item before the JS copy step.
     int minSlot=lootr?std::max(0,first+1):0;
     int need=int(result.rewards.size())+(lootr?1:0); // reserve a spare for hopper return
-    if(int(vacancies(proposed,minSlot).size())<need)compactVanilla(proposed,minSlot,need,touched);
-    auto freeSlots=vacancies(proposed,minSlot);
+    auto freeSlots=vacancies(original,minSlot);
+    // The common path needs only the original snapshot and at most two new stacks.
+    // Copy the full inventory only when compaction is actually necessary.
+    if(int(freeSlots.size())<need){proposed=original;compactVanilla(proposed,minSlot,need,touched);freeSlots=vacancies(proposed,minSlot);}
     // If a rare regular gun cannot fit alongside its ammo, prioritize the ammo.
     // Do not do this for starters: the pistol and ammunition are an atomic pair.
     auto fit=fitRewards(bonus,lootr,int(result.rewards.size()),int(freeSlots.size()));
@@ -148,13 +155,13 @@ void writeLoot(Container& container,std::string const& table,FillEvidence eviden
     }
     if(!fit.rewards){if(logSample())self->getLogger().warn("[loot-write] insufficient space; no changes table={} free={} available={} need={}",table,free,freeSlots.size(),need);return;}
     if(config.debug&&logSample())self->getLogger().info("[loot-write] capacity table={} free={} available={} planned={} compacted={}",table,free,freeSlots.size(),result.rewards.size(),std::count(touched.begin(),touched.end(),true));
-    std::vector<ItemStack> candidates;
+    std::vector<ItemStack> candidates;candidates.reserve(result.rewards.size());
     for(std::size_t i=0;i<result.rewards.size();++i){
         auto stack=makeCandidate(result.rewards[i]);
         if(!stack){
             if(logSample())self->getLogger().warn("[loot-write] native candidate rejected id={}",result.rewards[i].id);
             // A rejected gun must not poison every future chest; preserve pair semantics.
-            if(!bonus&&i==0&&result.rewards.size()==2&&roll(settings.ammoChance,rng)){
+            if(!bonus&&i==0&&result.rewards.size()==2){
                 result.rewards.erase(result.rewards.begin());
                 auto ammo=makeCandidate(result.rewards.front());if(!ammo)return;
                 candidates.push_back(std::move(*ammo));break;
@@ -163,17 +170,22 @@ void writeLoot(Container& container,std::string const& table,FillEvidence eviden
         }
         candidates.push_back(std::move(*stack));
     }
-    for(std::size_t i=0;i<candidates.size();++i){auto slot=freeSlots[i];proposed[slot]=std::move(candidates[i]);touched[slot]=true;}
+    for(std::size_t i=0;i<candidates.size();++i){auto slot=freeSlots[i];if(!proposed.empty())proposed[slot]=std::move(candidates[i]);touched[slot]=true;}
+    auto expected=[&](int slot)->ItemStack const&{
+        if(!proposed.empty())return proposed[slot];
+        for(std::size_t i=0;i<candidates.size();++i)if(freeSlots[i]==slot)return candidates[i];
+        return original[slot];
+    };
     // Verify the source still matches the captured generation before writing anything.
     if(container.getContainerSize()!=size)return;
     for(int i=0;i<size;++i)if(!same(container.getItem(i),original[i])){
         if(logSample())self->getLogger().warn("[loot-write] container changed during preparation; skipped {}",table);return;
     }
-    std::vector<bool> attempted(size,false);bool ok=true;
+    std::array<bool,54> attempted{};bool ok=true;
     try{
-        for(int i=0;i<size;++i)if(touched[i]){if(container.getContainerSize()!=size){ok=false;break;}attempted[i]=true;container.setItem(i,proposed[i]);}
+        for(int i=0;i<size;++i)if(touched[i]){if(container.getContainerSize()!=size){ok=false;break;}attempted[i]=true;container.setItem(i,expected(i));}
         if(container.getContainerSize()!=size)ok=false;
-        if(ok)for(int i=0;i<size;++i)if(!same(container.getItem(i),proposed[i])){ok=false;break;}
+        if(ok)for(int i=0;i<size;++i)if(!same(container.getItem(i),expected(i))){ok=false;break;}
     }catch(...){ok=false;}
     if(!ok){
         fault=true;bool restored=true;
@@ -184,7 +196,7 @@ void writeLoot(Container& container,std::string const& table,FillEvidence eviden
         }catch(...){restored=false;}
         self->getLogger().error("[loot-write] readback failed table={} rollback={} writer disabled; do not use this test world",table,restored);return;
     }
-    if(logSample())for(auto const& reward:result.rewards)self->getLogger().info("[loot-write] ADDED table={} id={} count={} marker={} actor={} context={} (native readback passed; Lootr copy/sync not verified)",table,reward.id,reward.count,marker,evidence.actor,reason(eligibility));
+    if(config.debug&&logSample())for(auto const& reward:result.rewards)self->getLogger().info("[loot-write] ADDED table={} id={} count={} marker={} actor={} context={} (native readback passed; Lootr copy/sync not verified)",table,reward.id,reward.count,marker,evidence.actor,reason(eligibility));
 }
 // Signatures from the pinned v26.60.12 headers, not private offsets.
 using BlockUnpackSignature=void(RandomizableBlockActorContainerBase::*)(Level&,Container&,DimensionType,Actor*);
@@ -215,6 +227,21 @@ LL_STATIC_HOOK(EntityUnpackProbe,ll::memory::HookPriority::Normal,entityUnpackSy
     PendingScope scope(level,container,table);
     origin(component,level,dimension,owner);
 }
+// Pinned SDK declares openContainer MCAPI (unpackLootTable is MCNAPI).
+// Fall back to a narrow interaction scope for entity deferred loot when the
+// direct unpack symbol is unavailable. No item insertion outside LootFillProbe.
+using EntityOpenSignature=bool(ContainerComponent::*)(Actor&,Player&);
+static_assert(std::is_same_v<decltype(&ContainerComponent::openContainer),EntityOpenSignature>);
+LL_TYPE_INSTANCE_HOOK(EntityOpenProbe,ll::memory::HookPriority::Normal,ContainerComponent,&ContainerComponent::openContainer,bool,Actor& owner,Player& player){
+    if(insideFill||fault.load()||!prepared||!self||mLootTable.get().empty())return origin(owner,player);
+    auto host=ll::service::getLevel();
+    if(!host)return origin(owner,player);
+    Container& container=mContainer.get();
+    if(pending&&pending->level==&*host&&pending->container==&container)return origin(owner,player);
+    auto const table=mLootTable.get();
+    PendingScope scope(*host,container,table);
+    return origin(owner,player);
+}
 // Use the actual virtual implementation symbol, not the generated $place thunk.
 // The compiler-generated decorated name corresponds to the pinned SDK signature.
 using BonusPlaceSignature=bool(BonusChestFeature::*)(BlockSource&,BlockPos const&,Random&) const;
@@ -226,11 +253,22 @@ LL_STATIC_HOOK(BonusPlaceProbe,ll::memory::HookPriority::Normal,bonusPlaceSymbol
     struct Scope{bool* old;explicit Scope(bool& value):old(bonusPlacement){bonusPlacement=&value;}~Scope(){bonusPlacement=old;}} scope(claimed);
     return origin(feature,region,pos,random);
 }
+// The same pinned header also declares _place as a distinct nonvirtual member.
+// This alternate name was independently derived with Clang's MSVC target.
+// Resolve only if the primary placement hook is unavailable; no guessed address.
+static_assert(std::is_same_v<decltype(&BonusChestFeature::_place),BonusPlaceSignature>);
+constexpr ll::memory::SymbolView bonusInternalSymbol{"?_place@BonusChestFeature@@QEBA_NAEAVBlockSource@@AEBVBlockPos@@AEAVRandom@@@Z"};
+LL_STATIC_HOOK(BonusInternalProbe,ll::memory::HookPriority::Normal,bonusInternalSymbol,bool,BonusChestFeature const* feature,BlockSource& region,BlockPos const& pos,Random& random){
+    if(insideFill||bonusPlacement||fault.load()||!prepared||!self)return origin(feature,region,pos,random);
+    bool claimed=false;
+    struct Scope{bool* old;explicit Scope(bool& value):old(bonusPlacement){bonusPlacement=&value;}~Scope(){bonusPlacement=old;}} scope(claimed);
+    return origin(feature,region,pos,random);
+}
 LL_TYPE_STATIC_HOOK(LootFillProbe,ll::memory::HookPriority::Normal,Util::LootTableUtils,&Util::LootTableUtils::fillContainer,void,Level& level,Container& container,Random& random,std::string const& table,DimensionType dimension,Actor* actor){
     bool standard=table.starts_with("loot_tables/chests/");
     bool bonus=table=="loot_tables/chests/spawn_bonus_chest.json";
-    bool allowed=bonus||(standard?config.vanilla:config.custom);
-    if(insideFill||fault.load()||!prepared||!self||!allowed||!(chestTable(table)||std::find(customTables.begin(),customTables.end(),table)!=customTables.end())){
+    bool allowed=bonus?settings.starter:(standard?config.vanilla:config.custom);
+    if(insideFill||fault.load()||!prepared||!self||!allowed||(!bonus&&settings.gunChance==0&&settings.ammoChance==0)||!(chestTable(table)||std::find(customTables.begin(),customTables.end(),table)!=customTables.end())){
         origin(level,container,random,table,dimension,actor);return;
     }
     auto host=ll::service::getLevel();
@@ -252,17 +290,18 @@ LL_TYPE_STATIC_HOOK(LootFillProbe,ll::memory::HookPriority::Normal,Util::LootTab
     origin(level,container,random,table,dimension,actor);
     if(evidence.before||evidence.repeated||(evidence.slots!=27&&evidence.slots!=54)){
         auto why=evidence.before?Eligibility::Preexisting:evidence.repeated?Eligibility::Repeated:Eligibility::BadSize;
-        if(logSample())self->getLogger().info("[loot-write] skipped reason={} table={} before={} slots={} deferred={}",reason(why),table,evidence.before,evidence.slots,evidence.deferred);return;
+        if(config.debug&&logSample())self->getLogger().info("[loot-write] skipped reason={} table={} before={} slots={} deferred={}",reason(why),table,evidence.before,evidence.slots,evidence.deferred);return;
     }
     try{writeLoot(container,table,evidence);}catch(std::exception const& e){fault=true;self->getLogger().error("[loot-write] exception {}; writer disabled",e.what());}catch(...){fault=true;self->getLogger().error("[loot-write] unknown exception; writer disabled");}
 }
 } // namespace
 class Probe {
-    bool hooked=false, blockHooked=false, entityHooked=false, bonusHooked=false;
+    bool hooked=false, blockHooked=false, entityHooked=false, bonusHooked=false, entityOpenHooked=false, bonusInternalHooked=false;
 public:
     static Probe& instance(){static Probe p;return p;}
     bool load(){self=ll::mod::NativeMod::current().get();return self!=nullptr;}
     bool enable(){
+        if(hooked)return true;
         budget=128;fault=false;settings=Settings{};customTables.clear();
         try{
             auto mod=ll::mod::ModManagerRegistry::getInstance().getMod("tacz");
@@ -288,19 +327,21 @@ public:
             }
             blockHooked=BlockUnpackProbe::hook()==0;
             entityHooked=entityUnpackSymbol.resolve(true)!=nullptr && EntityUnpackProbe::hook()==0;
+            if(!entityHooked)entityOpenHooked=EntityOpenProbe::hook()==0;
             bonusHooked=bonusPlaceSymbol.resolve(true)!=nullptr && BonusPlaceProbe::hook()==0;
+            if(!bonusHooked)bonusInternalHooked=bonusInternalSymbol.resolve(true)!=nullptr && BonusInternalProbe::hook()==0;
             hooked=LootFillProbe::hook()==0;
-            if(!hooked){if(bonusHooked){BonusPlaceProbe::unhook();bonusHooked=false;}if(entityHooked){EntityUnpackProbe::unhook();entityHooked=false;}if(blockHooked){BlockUnpackProbe::unhook();blockHooked=false;}}
-            self->getLogger().info("[loot-write] provenance hooks block={} entity={} bonus={}",blockHooked,entityHooked,bonusHooked);
-            if(!entityHooked)self->getLogger().warn("[loot-write] optional entity-unpack symbol/hook unavailable; unmarked entity fills may be skipped");
-            if(!bonusHooked)self->getLogger().warn("[loot-write] optional bonus-placement symbol/hook unavailable; direct unmarked bonus fills may be skipped");
+            if(!hooked){disable();self->getLogger().error("[loot-write] main hook unavailable; inactive");return false;}
+            self->getLogger().info("[loot-write] provenance hooks block={} entity={} bonus={} entity-open-fallback={} bonus-internal-fallback={}",blockHooked,entityHooked,bonusHooked,entityOpenHooked,bonusInternalHooked);
+            if(!entityHooked&&!entityOpenHooked)self->getLogger().warn("[loot-write] optional entity-unpack symbol/hook unavailable; unmarked entity fills may be skipped");
+            if(!bonusHooked&&!bonusInternalHooked)self->getLogger().warn("[loot-write] optional bonus-placement symbol/hook unavailable; direct unmarked bonus fills may be skipped");
             if(!blockHooked)self->getLogger().warn("[loot-write] deferred block hook unavailable; unmarked block fills may be skipped");
-            self->getLogger().info("TACZ Loot Integration 1.0.0-dev.5.1: EXPERIMENTAL writer hook={} guns={} ammo={} regular gun%={} ammo%={} full-stack=true matching=true custom-tables={}",hooked,prepared->guns.size(),prepared->ammo.size(),settings.gunChance,settings.ammoChance,customTables.size());
+            self->getLogger().info("TACZ Loot Integration 1.0.0: release candidate writer hook={} guns={} ammo={} regular gun%={} ammo%={} full-stack=true matching=true custom-tables={}",hooked,prepared->guns.size(),prepared->ammo.size(),settings.gunChance,settings.ammoChance,customTables.size());
             return hooked;
         }catch(std::exception const& e){disable();prepared.reset();self->getLogger().error("[loot-write] startup check failed: {}; inactive",e.what());return true;}
     }
-    bool disable(){fault=true;if(hooked){LootFillProbe::unhook();hooked=false;}if(bonusHooked){BonusPlaceProbe::unhook();bonusHooked=false;}if(entityHooked){EntityUnpackProbe::unhook();entityHooked=false;}if(blockHooked){BlockUnpackProbe::unhook();blockHooked=false;}return true;}
-    bool unload(){if(hooked||blockHooked||entityHooked||bonusHooked)return false;prepared.reset();customTables.clear();taczMod.reset();self=nullptr;return true;}
+    bool disable(){fault=true;if(hooked){LootFillProbe::unhook();hooked=false;}if(bonusInternalHooked){BonusInternalProbe::unhook();bonusInternalHooked=false;}if(bonusHooked){BonusPlaceProbe::unhook();bonusHooked=false;}if(entityOpenHooked){EntityOpenProbe::unhook();entityOpenHooked=false;}if(entityHooked){EntityUnpackProbe::unhook();entityHooked=false;}if(blockHooked){BlockUnpackProbe::unhook();blockHooked=false;}return true;}
+    bool unload(){if(hooked||blockHooked||entityHooked||bonusHooked||entityOpenHooked||bonusInternalHooked)return false;prepared.reset();customTables.clear();taczMod.reset();self=nullptr;return true;}
 };
 } // namespace tli
 LL_REGISTER_MOD(tli::Probe,tli::Probe::instance());
