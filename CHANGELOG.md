@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc.2 — standalone coverage and diagnostics
+- Add lower-level `LootTable::fill` with a scoped claim and `ChestBlockActor::$startOpen` scope for deferred loot. Add a conservative post-unpack fallback only if the pending table was consumed, the inventory started empty and the original engine populated it. No unscoped injection into ordinary player storage.
+- Accept validated relative/namespaced custom table identifiers under proven generation context, without requiring `chests/`. Retain marker-only conventional/approved paths and exclusions.
+- Allow a native server-level context when the global level service is not yet available; reject client-side levels. Reject unrelated container categories. Proven chest minecart marker fills are shared, not Lootr personal inventories.
+- Report effective diagnostics and settings at startup; bounded debug traces of actual calls and outcomes. No continuous scanning or polling.
+- Native linkage, actual standalone bonus/regular/container support, custom pack gameplay and multiplayer remain release gates. No speculative Lootr script edits.
+
 ## 1.0.0 release candidate
 
 Baseline: dev.5 source plus dev.5.1 five-file linker fix.

@@ -1,6 +1,8 @@
-# TACZ Loot Integration — v1.0.0 release candidate
+# TACZ Loot Integration — v1.0.0 RC2
 
-**Not a validated production release. Test in disposable worlds.** This source targets version 1.0.0, retaining the successful dev.5.1 writer. The pinned environment is LeviLamina 26.60.12, Minecraft Bedrock 1.26.60.05, TACZ 1.2.0-beta.1, Windows x64 client and dedicated server. Neither Lootr nor ModMenuBE is required in the manifest. No TACZ binary or assets are modified or redistributed.
+**Not a validated production release. Test in disposable worlds.**
+
+RC2 adds SDK-declared `LootTable::fill` and `ChestBlockActor::$startOpen` paths plus a consumed-table post-unpack fallback. These are proposed standalone fixes, not verified game outcomes. The direct bonus-placement symbols are still unresolved in the latest log. See `docs/RC2-AUDIT.md` for the evidence, test plan and add-on limits. Enable `debug_logging` in the existing config and restart for the first runtime test; confirm `debug=true` in the log. This source targets version 1.0.0-rc.2, retaining the successful dev.5.1 writer. The pinned environment is LeviLamina 26.60.12, Minecraft Bedrock 1.26.60.05, TACZ 1.2.0-beta.1, Windows x64 client and dedicated server. Neither Lootr nor ModMenuBE is required in the manifest. No TACZ binary or assets are modified or redistributed.
 
 ## Candidate changes
 
@@ -8,7 +10,7 @@
 - No second full inventory snapshot unless compaction is needed. Use bounded stack-allocated vacancy and change masks, reserve candidate vector capacity, precompute matched ammo indices. Preserve source and final readback checks and rollback. Never merge into Lootr's protected first occupied slot.
 - Normal successful/skip logging now requires diagnostics. Zero-probability regular fills and disabled starter fills bypass companion work. No continuous gameplay tasks or scans added.
 - If a rare regular gun cannot be constructed, try its matching ammo even if ammo-only chance is zero; no unmatched gun. Preserve empty initial magazine as in dev.5.1 (the intended separate ammunition reward). Upstream creative-tab initialization is loaded, so this is an intentional survival difference.
-- Version target 1.0.0 in xmake, DLL log and generated manifest verification. CI artifacts explicitly say RC until runtime gates pass. Manifest source is a template; install the generated manifest from the same artifact as the DLL, not the root source template.
+- Version target 1.0.0-rc.2 in xmake, DLL log and generated manifest verification. CI artifacts explicitly say RC until runtime gates pass. Manifest source is a template; install the generated manifest from the same artifact as the DLL, not the root source template.
 
 See `CHANGELOG.md`, `docs/RELEASE-AUDIT.md`, and `docs/KNOWN-LIMITATIONS.md` for evidence and gates. Historical dev.5 notes remain for diagnosis.
 
@@ -22,7 +24,7 @@ See `CHANGELOG.md`, `docs/RELEASE-AUDIT.md`, and `docs/KNOWN-LIMITATIONS.md` for
 
 ## Build / install
 
-Upload the update files to their exact repository paths (not flattened). Open Actions → **TACZ Loot Integration 1.0.0 candidate**. The Ubuntu job tests the planner, compiles the actual metadata scanner and runs synthetic ZIP/folder/config tests before the Windows matrix. Native DLLs target the same SDK and compiler as dev.3. The artifact name is `TACZ-Loot-Integration-v1.0.0-RC-client-windows-x64` or `...-server-windows-x64`.
+Upload the update files to their exact repository paths (not flattened). Open Actions → **TACZ Loot Integration 1.0.0 RC2**. The Ubuntu job tests the planner, compiles the actual metadata scanner and runs synthetic ZIP/folder/config tests before the Windows matrix. Native DLLs target the same SDK and compiler as dev.3. The artifact name is `TACZ-Loot-Integration-v1.0.0-RC2-client-windows-x64` or `...-server-windows-x64`.
 
 Stop Minecraft before installing. Back up the previous companion folder. Extract the **client** artifact into `mods/tacz_loot_integration/`; the DLL, generated manifest, README and new `modmenu.json` must sit directly inside this folder. Keep original TACZ and all gun packs installed. The server artifact is for a dedicated compatible server only. No native DLL is included in source ZIPs. Keep your existing config/custom allowlist when updating; remove the old test flag if present (it is ignored since dev.4).
 
@@ -37,7 +39,7 @@ The documented ModMenuBE `modmenu.json` adapter is optional and does not link to
 | `guaranteed_starter_pistol` | true | Starter pistol plus 60 matching rounds only |
 | `include_additional_gunpacks` | true | When false, only effective definitions from the original default folder are eligible (overridden entries are not resurrected) |
 | `vanilla_chest_loot` | true | Standard `loot_tables/chests/` paths (includes addons using this path) |
-| `custom_addon_chest_loot` | true | Other conventional chest paths / operator allowlist paths |
+| `custom_addon_chest_loot` | true | Arbitrary validated custom paths with deferred provenance; conventional or explicit allowlist for marker-only fills |
 | `debug_logging` | false | Optional bounded generation and capacity diagnostic logging |
 | `restore_defaults_on_restart` | false | Set true, save and restart; resets this config once |
 
@@ -45,7 +47,7 @@ Path-based toggles cannot distinguish an add-on from vanilla if both use the sam
 
 ## Runtime testing / limitations
 
-1. Start with all gun packs installed, including Doom/Halo. Verify `[registry] packs=... guns=... ammo=... skipped=... starter-ready=true` and `release candidate writer hook=true` in the log. Counts are eligible metadata candidates, not runtime verification. Check the block, entity, bonus and fallback hook statuses; send the startup log if either primary and its fallback are false. Even a true status proves installation only, not call-path coverage.
+1. Start with all gun packs installed, including Doom/Halo. Verify `[registry] packs=... guns=... ammo=... skipped=... starter-ready=true` and `1.0.0-rc.2: writer hook=true` in the log. Counts are eligible metadata candidates, not runtime verification. Check the block, entity, bonus and fallback hook statuses; send the startup log if either primary and its fallback are false. Even a true status proves installation only, not call-path coverage.
 2. Disposable world without Lootr, bonus chest on; verify one approved pistol and 60 rounds. Test firing/reloading, item transfer and save/reload. Open a new ruined portal chest first, then village and custom structure chests; normal mode gives one ammo stack where sufficient capacity exists. Set gun chance to 100 via menu/config and restart to test matched gun pairs. Test small stacks and non-default pack IDs, and restore 1 afterward.
 3. Repeat in fresh world with Lootr. Before changing Lootr, isolate the village barrel issue in a separate world with the companion disabled; if the same symptom occurs it is not dependent on the companion. Then repeat with two players and independently open the same starter/regular chests. Check persistent owner-specific inventories, original loot, no regeneration, save/reload and no template contamination. The native writer only changes the source container; Lootr's script copy lifecycle remains unchanged. There is no durable per-player receipt implementation yet. Host-only hook checks remain from dev.3, but multiplayer and dedicated server behaviour are not confirmed.
 4. Player-placed normal storage must remain unaffected. Test capacity: original vanilla loot is preserved; identical plain vanilla stacks may be combined. If a gun cannot fit, ammo is prioritised; a full noncompactable chest or unsafe context is an exception to the guarantee. Existing TACZ loot is not modified. Enable diagnostic logging and restart before testing; inspect `[loot-write] ADDED` logs. Save & Quit normally; earlier one-off freeze remains unconfirmed.

@@ -37,11 +37,11 @@
               },
               {
                 "key": "vanilla_chest_loot",
-                "label": "Standard chest paths"
+                "label": "Standard chest loot tables"
               },
               {
                 "key": "custom_addon_chest_loot",
-                "label": "Other approved chest paths"
+                "label": "Custom generated loot tables"
               },
               {
                 "key": "debug_logging",

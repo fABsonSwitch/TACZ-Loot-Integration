@@ -7,18 +7,23 @@ struct FillEvidence {
     bool host=false, path=false, deferred=false, repeated=false;
     int before=0, slots=0;
     int after=0, markers=0;
-    bool markerMatches=false, existingTacz=false, actor=false;
+    bool markerMatches=false, existingTacz=false, actor=false, entityChest=false;
 };
+inline bool supportedSlots(int n){return n>=1&&n<=54;}
 enum class Eligibility { Shared, Lootr, NotHost, BadPath, BadSize, Preexisting, Repeated, ExistingTacz, BadMarker, NoProvenance };
 inline Eligibility classify(FillEvidence const& e) {
     if(!e.host)return Eligibility::NotHost;
     if(!e.path)return Eligibility::BadPath;
-    if(e.slots!=27&&e.slots!=54)return Eligibility::BadSize;
+    if(!supportedSlots(e.slots))return Eligibility::BadSize;
     if(e.before!=0)return Eligibility::Preexisting;
     if(e.repeated)return Eligibility::Repeated;
     if(e.existingTacz)return Eligibility::ExistingTacz;
     if(e.markers){
-        if(e.slots!=27||e.markers!=1||!e.markerMatches||e.actor)return Eligibility::BadMarker;
+        if(e.slots!=27||e.markers!=1||!e.markerMatches)return Eligibility::BadMarker;
+        // Lootr 2.0.0 has no personal chest-minecart handler. A proven native
+        // minecart generation is shared, even if its loot table contains a marker.
+        if(e.entityChest)return e.deferred?Eligibility::Shared:Eligibility::NoProvenance;
+        if(e.actor)return Eligibility::BadMarker;
         // Preserve the observed dev.2/dev.4 marker-backed hopper fill even if
         // the native outer hook is not on its call stack.
         return Eligibility::Lootr;
@@ -64,4 +69,5 @@ struct DeferredClaim {
     bool matches(void const* l,void const* c,std::string_view t) const{return level==l&&container==c&&table==t;}
     bool claim(){if(claimed)return false;claimed=true;return true;}
 };
+inline bool canFinishDeferred(DeferredClaim const& claim,bool consumed,int before){return consumed&&!claim.claimed&&before==0;}
 }

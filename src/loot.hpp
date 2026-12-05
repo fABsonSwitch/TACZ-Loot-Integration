@@ -59,13 +59,21 @@ template<class RNG> bool roll(double p,RNG& rng) {if(p<=0)return false;if(p>=100
 template<class RNG> std::size_t choose(std::size_t n,RNG& rng){return std::uniform_int_distribution<std::size_t>(0,n-1)(rng);}
 inline Reward gunReward(Gun const& g){return {Kind::Gun,g.id,g.mode,1,g.heat,g.builtins};}
 inline Reward ammoReward(std::string id,int n){return {Kind::Ammo,std::move(id),{},n};}
-// Accept conventional chest paths including addon-specific subdirectories. Other paths
-// require exact, operator-verified allowlist entries; reject traversal and empty segments.
+// Validate relative JSON loot paths; a namespaced path is allowed when the
+// native generation event itself proves the container destination.
+inline constexpr std::string_view bonusTable="loot_tables/chests/spawn_bonus_chest.json";
 inline bool validLootPath(std::string_view path){
-    if(!path.starts_with("loot_tables/")||!path.ends_with(".json")||path.size()>512)return false;
+    if(path.empty()||path.size()>512||!path.ends_with(".json"))return false;
+    auto ns=path.find(':');
+    if(ns!=std::string_view::npos){
+        if(ns==0||path.substr(0,ns).find('/')!=std::string_view::npos)return false;
+        for(char c:path.substr(0,ns))if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-'||c=='.'))return false;
+        path.remove_prefix(ns+1);
+    }
     while(!path.empty()){
         auto pos=path.find('/');auto segment=path.substr(0,pos);
-        if(segment.empty()||segment=="."||segment==".."||segment.find_first_of("\\:\r\n")!=std::string_view::npos)return false;
+        if(segment.empty()||segment=="."||segment=="..")return false;
+        for(unsigned char c:segment)if(c<32||c==127||c=='\\'||c==':'||c=='?'||c=='#')return false;
         if(pos==std::string_view::npos)return true;
         path.remove_prefix(pos+1);
     }
@@ -73,6 +81,20 @@ inline bool validLootPath(std::string_view path){
 }
 inline bool chestTable(std::string_view path){
     return validLootPath(path)&&(path.find("/chests/")!=std::string_view::npos||path.find("/chest/")!=std::string_view::npos);
+}
+inline std::string_view canonicalLootTable(std::string_view path){
+    if(path.starts_with("minecraft:"))path.remove_prefix(10);
+    return path;
+}
+inline bool sameLootTable(std::string_view a,std::string_view b){return validLootPath(a)&&validLootPath(b)&&canonicalLootTable(a)==canonicalLootTable(b);}
+inline bool allowedGeneratedPath(std::string_view path,bool proven,bool starter,bool standard,bool custom,bool approved){
+    if(!validLootPath(path))return false;
+    auto canonical=canonicalLootTable(path);
+    if(canonical==bonusTable)return starter;
+    if(canonical.starts_with("loot_tables/chests/"))return standard;
+    // A custom path is not proof on its own. Unscoped fills still need an exact
+    // Lootr marker and a conventional or explicitly approved path.
+    return custom&&(proven||chestTable(path)||approved);
 }
 // Caller must prove eligibility, authority and durable one-time generation. Pure function; never writes game state.
 template<class RNG> Plan plan(Prepared const& p,Settings s,bool eligible,bool bonus,bool alreadyGenerated,int freeSlots,RNG& rng){
