@@ -1,4 +1,4 @@
-name: TACZ Loot Integration 1.0.0 candidate
+name: TACZ Loot Integration 1.0.0 RC2
 on:
   workflow_dispatch:
   push:
@@ -40,11 +40,11 @@ jobs:
           $m = Get-Content "$dir/manifest.json" -Raw | ConvertFrom-Json
           if (!(Test-Path "$dir/$($m.entry)")) { throw 'Missing DLL' }
           if ($m.platform -ne '${{ matrix.target_type }}') { throw 'Incorrect platform' }
-          if ($m.version -ne "1.0.0") { throw "Incorrect version" }
+          if ($m.version -ne "1.0.0-rc.2") { throw "Incorrect version" }
           Copy-Item README.md "$dir/README.md"
           Copy-Item modmenu.json "$dir/modmenu.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: TACZ-Loot-Integration-v1.0.0-RC-${{ matrix.target_type }}-windows-x64
+          name: TACZ-Loot-Integration-v1.0.0-RC2-${{ matrix.target_type }}-windows-x64
           path: bin/tacz_loot_integration/
           if-no-files-found: error
