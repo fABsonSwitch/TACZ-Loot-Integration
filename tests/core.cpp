@@ -24,7 +24,12 @@ int main(){
  CHECK(g>850&&g<1150);CHECK(a==100000);CHECK(randomAmmo.size()==5);for(auto [id,n]:randomAmmo)CHECK(n>19000&&n<20600);
  for(int i=0;i<1000;++i){auto x=plan(p,{100},true,false,false,2,rng);CHECK(x.outcome==Outcome::Ready&&x.rewards.size()==2);auto gd=std::find_if(r.guns.begin(),r.guns.end(),[&](auto const& item){return item.id==x.rewards[0].id;});CHECK(gd!=r.guns.end()&&gd->ammo==x.rewards[1].id&&findAmmo(r,gd->ammo)->limit==x.rewards[1].count);}
  CHECK(chestTable("loot_tables/chests/village/test.json"));CHECK(chestTable("loot_tables/my_addon/chests/test.json"));CHECK(chestTable("loot_tables/chest/custom.json"));CHECK(!chestTable("loot_tables/entities/zombie.json"));CHECK(!chestTable("loot_tables/chests/../entities/zombie.json"));CHECK(!chestTable("loot_tables/chests//test.json"));CHECK(validLootPath("loot_tables/my_addon/dungeon.json"));CHECK(!chestTable("loot_tables/my_addon/dungeon.json"));
+ Settings zero;zero.gunChance=0;zero.ammoChance=0;CHECK(plan(p,zero,true,false,false,27,rng).outcome==Outcome::NoReward);
+ zero.gunChance=100;CHECK(plan(p,zero,true,false,false,27,rng).rewards.size()==2);
+ zero.gunChance=0;zero.ammoChance=50;int half=0;for(int i=0;i<10000;++i)half+=plan(p,zero,true,false,false,27,rng).outcome==Outcome::Ready;CHECK(half>4700&&half<5300);
+ Registry large=r;for(int i=0;i<500;++i){auto id="pack"+std::to_string(i);large.ammo.push_back({id+":ammo",1+i%64});large.guns.push_back({id+":gun",id+":ammo","SEMI",false});}
+ Prepared big(large);CHECK(big.valid&&big.starterReady);int largeGuns=0;for(int i=0;i<100000;++i){auto x=plan(big,s,true,false,false,27,rng);CHECK(x.outcome==Outcome::Ready);auto const& a=x.rewards.back();CHECK(a.count==big.registry.ammo[big.ammoById.at(a.id)].limit);largeGuns+=x.rewards.size()==2;}CHECK(largeGuns>850&&largeGuns<1150);
  r.guns[0].ammo="test:low";CHECK(plan(Prepared(r),s,true,true,false,27,rng).outcome==Outcome::InvalidRegistry);
  r.guns.push_back(r.guns[0]);CHECK(!Prepared(r).valid);CHECK(!valid({-1}));CHECK(!valid({101}));
- std::cout<<"PASS core: 25,000 starter rolls; 100,000 regular rolls; guns="<<g<<" guaranteed full ammo="<<a<<"; 1,000 forced matched pairs; chest paths passed\n";
+ std::cout<<"PASS core: 25,000 starter rolls; 100,000 regular rolls; guns="<<g<<" guaranteed full ammo="<<a<<"; 1,000 forced matched pairs; chest paths passed; 100,000 expanded-pool rolls guns="<<largeGuns<<"\n";
 }
