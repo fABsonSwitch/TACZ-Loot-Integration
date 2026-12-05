@@ -1,0 +1,526 @@
+{
+  "guns": [
+    {
+      "id": "tacz:aa12",
+      "ammo": "tacz:12g",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:ai_awp",
+      "ammo": "tacz:338",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:ak12",
+      "ammo": "tacz:545x39",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:ak47",
+      "ammo": "tacz:762x39",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:ak74m",
+      "ammo": "tacz:545x39",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:aug",
+      "ammo": "tacz:556x45",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:b93r",
+      "ammo": "tacz:9mm",
+      "mode": "BURST",
+      "heat": false
+    },
+    {
+      "id": "tacz:cz75",
+      "ammo": "tacz:9mm",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:db_long",
+      "ammo": "tacz:12g",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:db_short",
+      "ammo": "tacz:12g",
+      "mode": "BURST",
+      "heat": false
+    },
+    {
+      "id": "tacz:deagle",
+      "ammo": "tacz:50ae",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:deagle_golden",
+      "ammo": "tacz:357mag",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:fn_evolys",
+      "ammo": "tacz:308",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:fn_fal",
+      "ammo": "tacz:308",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:g36k",
+      "ammo": "tacz:556x45",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:glock_17",
+      "ammo": "tacz:9mm",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:hcar",
+      "ammo": "tacz:30_06",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:hk416d",
+      "ammo": "tacz:556x45",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:hk_g3",
+      "ammo": "tacz:308",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:hk_mk23",
+      "ammo": "tacz:45acp",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:hk_mp5a5",
+      "ammo": "tacz:9mm",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:hk_mp7a1",
+      "ammo": "tacz:46x30",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:hm50b",
+      "ammo": "tacz:50bmg",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:kar98",
+      "ammo": "tacz:792x57",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:lonetrail",
+      "ammo": "tacz:30_06",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:m1014",
+      "ammo": "tacz:12g",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:m107",
+      "ammo": "tacz:50bmg",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:m16a1",
+      "ammo": "tacz:556x45",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:m16a4",
+      "ammo": "tacz:556x45",
+      "mode": "BURST",
+      "heat": false
+    },
+    {
+      "id": "tacz:m1866",
+      "ammo": "tacz:45acp",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:m1897",
+      "ammo": "tacz:12g",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:m1911",
+      "ammo": "tacz:45acp",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:m249",
+      "ammo": "tacz:556x45",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:m320",
+      "ammo": "tacz:40mm",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:m4a1",
+      "ammo": "tacz:556x45",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:m700",
+      "ammo": "tacz:30_06",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:m870",
+      "ammo": "tacz:12g",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:m95",
+      "ammo": "tacz:50bmg",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:m9a4",
+      "ammo": "tacz:9mm",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:mcx_spear_lt",
+      "ammo": "tacz:300blk",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:minigun",
+      "ammo": "tacz:308",
+      "mode": "AUTO",
+      "heat": true
+    },
+    {
+      "id": "tacz:mk14",
+      "ammo": "tacz:308",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:mk18",
+      "ammo": "tacz:556x45",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:mrad",
+      "ammo": "tacz:338",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:p320",
+      "ammo": "tacz:45acp",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:p90",
+      "ammo": "tacz:57x28",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:pkm",
+      "ammo": "tacz:762x54",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:qbz_191",
+      "ammo": "tacz:58x42",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:qbz_95",
+      "ammo": "tacz:58x42",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:qr_24",
+      "ammo": "tacz:545x39",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:rhino357",
+      "ammo": "tacz:357mag",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:rpg7",
+      "ammo": "tacz:rpg_rocket",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:rpk",
+      "ammo": "tacz:762x39",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:scar_h",
+      "ammo": "tacz:308",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:scar_l",
+      "ammo": "tacz:556x45",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:scar_mk20",
+      "ammo": "tacz:308",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:sks_tactical",
+      "ammo": "tacz:762x39",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:spas_12",
+      "ammo": "tacz:12g",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:spr15hb",
+      "ammo": "tacz:556x45",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:springfield1873",
+      "ammo": "tacz:45_70",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:svd",
+      "ammo": "tacz:762x54",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:taurus500",
+      "ammo": "tacz:500mag",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:taurus943",
+      "ammo": "tacz:22wmr",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:tec_9",
+      "ammo": "tacz:9mm",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:timeless50",
+      "ammo": "tacz:50ae",
+      "mode": "SEMI",
+      "heat": false
+    },
+    {
+      "id": "tacz:type_81",
+      "ammo": "tacz:762x39",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:ump45",
+      "ammo": "tacz:45acp",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:urgi",
+      "ammo": "tacz:556x45",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:uzi",
+      "ammo": "tacz:9mm",
+      "mode": "AUTO",
+      "heat": false
+    },
+    {
+      "id": "tacz:vector45",
+      "ammo": "tacz:45acp",
+      "mode": "AUTO",
+      "heat": false
+    }
+  ],
+  "ammo": [
+    {
+      "id": "tacz:12g",
+      "limit": 36
+    },
+    {
+      "id": "tacz:22wmr",
+      "limit": 64
+    },
+    {
+      "id": "tacz:300blk",
+      "limit": 50
+    },
+    {
+      "id": "tacz:308",
+      "limit": 48
+    },
+    {
+      "id": "tacz:30_06",
+      "limit": 36
+    },
+    {
+      "id": "tacz:338",
+      "limit": 30
+    },
+    {
+      "id": "tacz:357mag",
+      "limit": 48
+    },
+    {
+      "id": "tacz:40mm",
+      "limit": 6
+    },
+    {
+      "id": "tacz:45_70",
+      "limit": 48
+    },
+    {
+      "id": "tacz:45acp",
+      "limit": 60
+    },
+    {
+      "id": "tacz:46x30",
+      "limit": 60
+    },
+    {
+      "id": "tacz:500mag",
+      "limit": 42
+    },
+    {
+      "id": "tacz:50ae",
+      "limit": 48
+    },
+    {
+      "id": "tacz:50bmg",
+      "limit": 30
+    },
+    {
+      "id": "tacz:545x39",
+      "limit": 60
+    },
+    {
+      "id": "tacz:556x45",
+      "limit": 60
+    },
+    {
+      "id": "tacz:57x28",
+      "limit": 60
+    },
+    {
+      "id": "tacz:58x42",
+      "limit": 60
+    },
+    {
+      "id": "tacz:68x51fury",
+      "limit": 60
+    },
+    {
+      "id": "tacz:762x25",
+      "limit": 60
+    },
+    {
+      "id": "tacz:762x39",
+      "limit": 60
+    },
+    {
+      "id": "tacz:762x54",
+      "limit": 60
+    },
+    {
+      "id": "tacz:792x57",
+      "limit": 36
+    },
+    {
+      "id": "tacz:9mm",
+      "limit": 60
+    },
+    {
+      "id": "tacz:rpg_rocket",
+      "limit": 6
+    }
+  ]
+}

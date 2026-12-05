@@ -1,2 +1,27 @@
-# TACZ-Loot-Integration
-Integrates TACZ Bedrock's Loot into Vanilla &amp; Add-On loot chests. 
+# TACZ Loot Integration — 1.0.0-dev.1
+
+**DEVELOPMENT PROBE ONLY — NOT A WORKING LOOT MOD.** No chest rewards are written by this build. It is designed to establish a safe native integration boundary before any world mutation. Use disposable worlds; a native hook can still crash if the engine ABI differs. Neither the Windows DLL nor multiplayer gameplay has been tested here.
+
+## Build in GitHub
+1. Create a private empty repository `TACZ-Loot-Integration`. Extract this source ZIP. Upload all files at the repository root, including `.github/workflows/build.yml` (hidden folder), `src`, `tests`, `tools`, and `docs`. Alternatively `git init`, `git add .`, commit and push to your new remote. Do not upload the original TACZ or Lootr archives.
+2. Go to Actions → Development probe (not release) → Run workflow. The workflow also runs on push. Core tests must pass before the Windows matrix builds. LLVM 22 and the LeviLamina 26.60.12 SDK are specified; toolchain resolution and link success are unverified until CI runs.
+3. If successful, download `TACZ-Loot-Integration-DIAGNOSTIC-client-windows-x64` for LeviLauncher. The server artifact is separate. Do not install both on one instance. If a build fails, retain the complete first error and the workflow log.
+4. Extract the artifact into the active instance's native mods folder as a distinct `tacz_loot_integration` directory containing the manifest and DLL. Use the launcher’s instance folder shortcut to locate it; do not replace `tacz.dll`. Install only on the pinned LeviLamina 26.60.12 / Minecraft 1.26.60.05 test instance with TACZ 1.2.0-beta.1 already present. Do not treat an unverified newer ABI as supported.
+5. For a dedicated server, use the server artifact in the server's native mods directory alongside the matching native TACZ server distribution. No server package is supplied here. Restart rather than hot-unloading during a world.
+
+## What exists
+- Standalone C++20 reward planner, prepared registry and bounded per-event selection. Starter whitelist and fixed 60 matching rounds; independent proposed 1% gun / 20% ammo probabilities, regular 30 rounds. No reward when provenance is false or caller indicates already-generated; no overwrite on insufficient space. The planner does not implement persistent markers: those must be provided by the native integration.
+- Offline Python metadata inspector accepts a folder or single-pack ZIP, including supplied client ZIP containing one pack. It rejects duplicate definitions rather than guessing precedence. It extracts metadata candidates, not a full validation of TACZ's active registry. It does not parse runtime overrides or all custom built-in attachments. Example: `python tools/extract_registry.py path/to/tacz-client.zip -o registry.json`. No assets or original binaries included.
+- Read-only `Util::LootTableUtils::fillContainer` probe with compile-time signature check based on public SDK docs; filters for the loader's level and logs up to 64 events. The actual pinned SDK and runtime are not locally available. No periodic tasks, no chest scans outside this event, no reward writes. `hasMod` indicates presence in loader registry only; version/enable-state validation is still required for real loot mutation.
+- Candidate native typed-NBT item factory compiled as part of the mod but not called. Unloaded gun with base NBT. Not verified for native descriptor stack identity, OEM attachment initialization, or network sync.
+- Local tests: C++ 25,000 starter rolls and 100,000 regular rolls, 3 Python test cases. See docs/TEST-PLAN.md.
+
+## Diagnostic run
+Create a new disposable world with bonus chest enabled, first without Lootr. Open bonus chest and a known vanilla structure chest twice. In a separate fresh world enable the exact supplied Lootr version and repeat with a friend, both opening the same bonus chest and a regular chest, then reconnect and restart. Repeat with a custom structure chest with a loot table. Capture `[loot-probe]` lines and startup messages; if absent, retain logs. The probe does not add weapons; this is expected. If no `[loot-probe]` events appear, another hook is needed. Look for `table=`, `slots=`, `free=`, and `marker=`. The probe cannot yet establish which container is a private Lootr inventory or whether the bonus chest goes through this hook.
+
+## Remaining release blockers
+- Compile the pinned SDK client/server targets, verify ABI and actual host-level predicate. Verify bonus-chest provenance and container identity, native item factory and stack identity, dirty/save/network behavior.
+- Implement durable exactly-once chest generation and safe full-bonus-chest recovery; validate generated custom prefilled containers only with reliable provenance.
+- Verify Lootr lifecycle and implement a verified narrow hook or optional minimal server-side bridge at creation of each private inventory. Do not write twice into both source and private inventories. Existing inventories must remain unchanged. Lootr's 54-slot double-chest exclusion remains.
+- Implement authoritative installed-pack registry loading (including actual pack precedence, custom ZIP packs, and active loader version), settings/config and optional ModMenuBE. Current defaults are planner values only; no runtime settings UI.
+- Run the multiplayer and performance acceptance matrix. No release artifacts should be published until tests pass. This project deliberately does not contain an enabled experimental writer or unsecured reward command.
