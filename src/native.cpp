@@ -48,6 +48,8 @@ Config config;
 std::vector<std::string> customTables;
 std::atomic<unsigned> budget{128};
 std::atomic<unsigned> traceBudget{256};
+// Bounded first-event diagnostics for the standalone validation build, independent of debug config.
+std::atomic<unsigned> validationBudget{24};
 std::atomic<bool> fault{false};
 // Scoped evidence from documented deferred-loot entry points.
 thread_local DeferredClaim* pending=nullptr;
@@ -63,6 +65,7 @@ using FillSignature=void(*)(Level&,Container&,Random&,std::string const&,Dimensi
 static_assert(std::is_same_v<decltype(&Util::LootTableUtils::fillContainer),FillSignature>,"SDK loot hook signature changed");
 bool logSample(){auto n=budget.load();while(n&&!budget.compare_exchange_weak(n,n-1)){}return n!=0;}
 bool traceSample(){if(!config.debug)return false;auto n=traceBudget.load();while(n&&!traceBudget.compare_exchange_weak(n,n-1)){}return n!=0;}
+bool validationSample(){auto n=validationBudget.load();while(n&&!validationBudget.compare_exchange_weak(n,n-1)){}return n!=0;}
 bool ready(){return !insideFill&&!fault.load()&&prepared&&self;}
 bool authority(Level& level){
     if(level.isClientSide()||level.getTearingDown())return false;
@@ -77,6 +80,13 @@ bool allowedTable(std::string_view table,bool proven){
     return allowedGeneratedPath(table,proven,settings.starter,config.vanilla,config.custom,
         std::find(customTables.begin(),customTables.end(),table)!=customTables.end())&&
         (canonicalLootTable(table)==bonusTable||settings.gunChance!=0||settings.ammoChance!=0);
+}
+// An explicit engine container-fill call with a conventional chest table or
+// explicitly approved table is evidence of a loot transaction, not merely an
+// empty/open chest. Ordinary inventory operations do not enter these fill hooks.
+// Unconventional paths still require matched deferred provenance.
+bool explicitContainerTable(std::string_view table){
+    return validLootPath(table)&&(chestTable(table)||std::find(customTables.begin(),customTables.end(),table)!=customTables.end());
 }
 bool empty(ItemStack const& item){return item.isNull()||int(item.mCount)==0;}
 bool same(ItemStack const& a,ItemStack const& b){
@@ -134,7 +144,7 @@ void compactVanilla(std::vector<ItemStack>& slots,int minSlot,int need,std::arra
         }
     }
 }
-void writeLoot(Container& container,std::string const& table,FillEvidence evidence){
+void writeLoot(Container& container,std::string const& table,FillEvidence evidence,bool direct=false){
     int size=container.getContainerSize();
     if(size!=evidence.slots||!supportedSlots(size))return;
     bool bonus=canonicalLootTable(table)==bonusTable;
@@ -145,8 +155,14 @@ void writeLoot(Container& container,std::string const& table,FillEvidence eviden
         if(name.starts_with("tacz:"))existingTacz=true;
     }
     evidence.after=size-free;evidence.markers=markers;evidence.markerMatches=markerMatches(table,marker);evidence.existingTacz=existingTacz;
+    // An unscoped direct fill must have actually materialized loot into the
+    // previously empty target. Never infer generation from emptiness or opening.
+    const bool directProof=direct&&!evidence.deferred&&evidence.before==0&&evidence.after>0;
+    if(directProof)evidence.deferred=true;
     auto eligibility=classify(evidence);
     bool lootr=eligibility==Eligibility::Lootr;
+    auto contextName=directProof&&eligibility==Eligibility::Shared?std::string_view{"explicit-native-fill"}:reason(eligibility);
+    if(direct&&validationSample())self->getLogger().info("[standalone-check] table={} before={} after={} markers={} eligible={} context={}",table,evidence.before,evidence.after,markers,eligibility==Eligibility::Shared||lootr,contextName);
     if(eligibility!=Eligibility::Shared&&!lootr){
         if(config.debug&&logSample())self->getLogger().info("[loot-write] skipped reason={} table={} actor={} marker={} deferred={} pending-table={} before={} after={} slots={}",reason(eligibility),table,evidence.actor,marker,evidence.deferred,pending?pending->table:std::string_view{},evidence.before,evidence.after,size);
         return;
@@ -217,7 +233,7 @@ void writeLoot(Container& container,std::string const& table,FillEvidence eviden
         }catch(...){restored=false;}
         self->getLogger().error("[loot-write] readback failed table={} rollback={} writer disabled; do not use this test world",table,restored);return;
     }
-    if(config.debug&&logSample())for(auto const& reward:result.rewards)self->getLogger().info("[loot-write] ADDED table={} id={} count={} marker={} actor={} context={} (native readback passed; Lootr copy/sync not verified)",table,reward.id,reward.count,marker,evidence.actor,reason(eligibility));
+    if((config.debug&&logSample())||(direct&&validationSample()))for(auto const& reward:result.rewards)self->getLogger().info("[loot-write] ADDED table={} id={} count={} marker={} actor={} context={} (native readback passed; final sync not verified)",table,reward.id,reward.count,marker,evidence.actor,contextName);
 }
 // A separate, bounded snapshot is used only for deferred scopes. It is not a scan of the world.
 int occupied(Container& c){int n=0;auto size=c.getContainerSize();if(!supportedSlots(size))return -1;for(int i=0;i<size;++i)if(!empty(c.getItem(i)))++n;return n;}
@@ -236,10 +252,13 @@ FillEvidence captureKnown(FillingContainer& c,bool actor){
     for(auto const& item:items)if(!empty(item))++e.before;
     return e;
 }
-void finish(Container& c,std::string const& table,FillEvidence e,char const* source){
+void finish(Container& c,std::string const& table,FillEvidence e,char const* source,bool direct=false){
     if(traceSample())self->getLogger().info("[trace] finish source={} table={} deferred={} before={} slots={} repeated={}",source,table,e.deferred,e.before,e.slots,e.repeated);
-    if(e.repeated||e.before||!supportedSlots(e.slots)||fault.load())return;
-    try{writeLoot(c,table,e);}catch(std::exception const& ex){fault=true;self->getLogger().error("[loot-write] exception {}; writer disabled",ex.what());}catch(...){fault=true;self->getLogger().error("[loot-write] unknown exception; writer disabled");}
+    if(e.repeated||e.before||!supportedSlots(e.slots)||fault.load()){
+        if(direct&&validationSample())self->getLogger().info("[standalone-check] skipped source={} table={} before={} slots={} repeated={}",source,table,e.before,e.slots,e.repeated);
+        return;
+    }
+    try{writeLoot(c,table,e,direct);}catch(std::exception const& ex){fault=true;self->getLogger().error("[loot-write] exception {}; writer disabled",ex.what());}catch(...){fault=true;self->getLogger().error("[loot-write] unknown exception; writer disabled");}
 }
 // If the engine bypassed both fill hooks, a consumed deferred table in the SAME
 // container is an alternative generation proof. Require nonempty generated output
@@ -372,11 +391,14 @@ LL_TYPE_INSTANCE_HOOK(TableFillProbe,ll::memory::HookPriority::Normal,LootTable,
     // table is authoritative only for the matched container within its scope.
     auto const& dir=mDir.get();
     if(scoped&&validLootPath(dir)&&!sameLootTable(dir,pending->table)){
-        pending->claim();if(traceSample())self->getLogger().info("[trace] table-fill mismatched deferred={} actual={}",pending->table,dir);
+        // A mismatch must not consume the outer deferred claim. Its post-return
+        // fallback can still prove that the correct table was consumed.
+        if(traceSample())self->getLogger().info("[trace] table-fill mismatched deferred={} actual={}",pending->table,dir);
         origin(container,random,context);return;
     }
     std::string_view path=scoped?pending->table:std::string_view(dir);
     bool bonus=canonicalLootTable(path)==bonusTable&&bonusPlacement;
+    bool direct=!scoped&&!bonus&&explicitContainerTable(path)&&context.mKilledActor==nullptr&&context.mDeathSource==nullptr;
     if(traceSample())self->getLogger().info("[trace] table-fill table={} dir={} scoped={} bonus-scope={} source-block={}",path,dir,scoped,bonus,context.mSourceBlockActor!=nullptr);
     if(!allowedTable(path,scoped||bonus)){origin(container,random,context);return;}
     std::string table(path);
@@ -385,15 +407,16 @@ LL_TYPE_INSTANCE_HOOK(TableFillProbe,ll::memory::HookPriority::Normal,LootTable,
     if(scoped)e.repeated=!pending->claim();
     if(bonus){e.repeated=e.repeated||*bonusPlacement;*bonusPlacement=true;}
     origin(container,random,context);
-    finish(container,table,e,"table-fill");
+    finish(container,table,e,"table-fill",direct);
 }
 LL_TYPE_STATIC_HOOK(LootFillProbe,ll::memory::HookPriority::Normal,Util::LootTableUtils,&Util::LootTableUtils::fillContainer,void,Level& level,Container& container,Random& random,std::string const& table,DimensionType dimension,Actor* actor){
     if(!ready()){origin(level,container,random,table,dimension,actor);return;}
     bool scoped=pending&&pending->level==&level&&pending->container==&container;
     bool deferred=scoped&&sameLootTable(pending->table,table);
     bool bonus=canonicalLootTable(table)==bonusTable&&bonusPlacement;
+    bool direct=!scoped&&!bonus&&explicitContainerTable(table);
     if(traceSample())self->getLogger().info("[trace] utility-fill table={} scoped={} matched={} bonus-scope={} actor={}",table,scoped,deferred,bonus,actor!=nullptr);
-    if(scoped&&!deferred){pending->claim();origin(level,container,random,table,dimension,actor);return;}
+    if(scoped&&!deferred){origin(level,container,random,table,dimension,actor);return;}
     if(!allowedTable(table,deferred||bonus)||!authority(level)||!target(container)){
         if(traceSample())self->getLogger().info("[trace] utility-fill rejected path/authority/type table={}",table);
         origin(level,container,random,table,dimension,actor);return;
@@ -403,7 +426,7 @@ LL_TYPE_STATIC_HOOK(LootFillProbe,ll::memory::HookPriority::Normal,Util::LootTab
     if(deferred)e.repeated=!pending->claim();
     if(bonus){e.repeated=e.repeated||*bonusPlacement;*bonusPlacement=true;}
     origin(level,container,random,table,dimension,actor);
-    finish(container,table,e,"utility-fill");
+    finish(container,table,e,"utility-fill",direct);
 }
 } // namespace
 class Probe {
@@ -413,7 +436,7 @@ public:
     bool load(){self=ll::mod::NativeMod::current().get();return self!=nullptr;}
     bool enable(){
         if(hooked)return true;
-        budget=128;traceBudget=256;fault=false;settings=Settings{};customTables.clear();
+        budget=128;traceBudget=256;validationBudget=24;fault=false;settings=Settings{};customTables.clear();
         try{
             auto mod=ll::mod::ModManagerRegistry::getInstance().getMod("tacz");
             if(!mod||!mod->getManifest().version||*mod->getManifest().version!=ll::data::Version{"1.2.0-beta.1"}){
@@ -451,7 +474,7 @@ public:
             if(!tableFillHooked)self->getLogger().warn("[loot-write] lower table-fill hook unavailable; direct materialization may be missed");
             if(!chestOpenHooked)self->getLogger().warn("[loot-write] chest-open scope unavailable; inlined deferred paths may be missed");
             if(!blockHooked)self->getLogger().warn("[loot-write] deferred block hook unavailable; unmarked block fills may be skipped");
-            self->getLogger().info("TACZ Loot Integration 1.0.0-rc.2: writer hook={} lower-fill={} chest-open={} guns={} ammo={} regular gun%={} ammo%={} starter={} standard={} custom={} debug={} custom-tables={}",hooked,tableFillHooked,chestOpenHooked,prepared->guns.size(),prepared->ammo.size(),settings.gunChance,settings.ammoChance,settings.starter,config.vanilla,config.custom,config.debug,customTables.size());
+            self->getLogger().info("TACZ Loot Integration 1.0.0-rc.2 standalone-fill-fix: writer hook={} lower-fill={} chest-open={} guns={} ammo={} regular gun%={} ammo%={} starter={} standard={} custom={} debug={} custom-tables={}",hooked,tableFillHooked,chestOpenHooked,prepared->guns.size(),prepared->ammo.size(),settings.gunChance,settings.ammoChance,settings.starter,config.vanilla,config.custom,config.debug,customTables.size());
             return hooked;
         }catch(std::exception const& e){disable();prepared.reset();self->getLogger().error("[loot-write] startup check failed: {}; inactive",e.what());return true;}
     }
