@@ -1,1 +1,44 @@
-
+name: Development probe (not release)
+on:
+  workflow_dispatch:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  core-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++20 -Wall -Wextra -Werror -Isrc tests/core.cpp -o core-tests && ./core-tests
+      - run: python -m unittest discover -s tests -p 'test_*.py' -v
+  native-probe:
+    needs: core-tests
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target_type: [client, server]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: xmake-io/github-action-setup-xmake@v1
+      - uses: ZhongRuoyu/setup-llvm@v0
+        with:
+          llvm-version: 22
+      - run: xmake repo -u
+      - run: xmake f -a x64 -m release -p windows -v --target_type=${{ matrix.target_type }} -y
+      - run: xmake -v -y
+      - name: Verify artifact and label diagnostic
+        shell: pwsh
+        run: |
+          $dir = 'bin/tacz_loot_integration'
+          if (!(Test-Path "$dir/manifest.json")) { throw 'Missing packaged manifest' }
+          $m = Get-Content "$dir/manifest.json" -Raw | ConvertFrom-Json
+          if (!(Test-Path "$dir/$($m.entry)")) { throw 'Missing DLL' }
+          if ($m.platform -ne '${{ matrix.target_type }}') { throw 'Incorrect platform' }
+          Copy-Item README.md "$dir/README.md"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TACZ-Loot-Integration-DIAGNOSTIC-${{ matrix.target_type }}-windows-x64
+          path: bin/tacz_loot_integration/
+          if-no-files-found: error
