@@ -200,26 +200,31 @@ LL_TYPE_INSTANCE_HOOK(BlockUnpackProbe,ll::memory::HookPriority::Normal,Randomiz
     PendingScope scope(level,container,table);
     origin(level,container,dimension,actor);
 }
+// MCNAPI declarations exist in the headers but are not imported by the
+// client import library. Resolve the real MSVC symbols at runtime instead.
+// Windows x64 member calls pass the explicit this pointer as the first argument.
 using EntityUnpackSignature=void(ContainerComponent::*)(Level&,DimensionType,Actor&);
 static_assert(std::is_same_v<decltype(&ContainerComponent::unpackLootTable),EntityUnpackSignature>);
-LL_TYPE_INSTANCE_HOOK(EntityUnpackProbe,ll::memory::HookPriority::Normal,ContainerComponent,&ContainerComponent::unpackLootTable,void,Level& level,DimensionType dimension,Actor& owner){
-    if(insideFill||fault.load()||!prepared||!self){origin(level,dimension,owner);return;}
-    Container& container=mContainer.get();
-    if(pending&&pending->level==&level&&pending->container==&container){origin(level,dimension,owner);return;}
-    if(mLootTable.get().empty()){origin(level,dimension,owner);return;}
-    auto const table=mLootTable.get();
+constexpr ll::memory::SymbolView entityUnpackSymbol{"?unpackLootTable@ContainerComponent@@QEAAXAEAVLevel@@UDimensionType@@AEAVActor@@@Z"};
+LL_STATIC_HOOK(EntityUnpackProbe,ll::memory::HookPriority::Normal,entityUnpackSymbol,void,ContainerComponent* component,Level& level,DimensionType dimension,Actor& owner){
+    if(!component||insideFill||fault.load()||!prepared||!self){origin(component,level,dimension,owner);return;}
+    Container& container=component->mContainer.get();
+    if(pending&&pending->level==&level&&pending->container==&container){origin(component,level,dimension,owner);return;}
+    if(component->mLootTable.get().empty()){origin(component,level,dimension,owner);return;}
+    auto const table=component->mLootTable.get();
     PendingScope scope(level,container,table);
-    origin(level,dimension,owner);
+    origin(component,level,dimension,owner);
 }
-// The bonus feature can generate directly rather than deferring until first open.
-// Scope the exact bonus table to the engine's placement call, not arbitrary /loot.
+// Use the actual virtual implementation symbol, not the generated $place thunk.
+// The compiler-generated decorated name corresponds to the pinned SDK signature.
 using BonusPlaceSignature=bool(BonusChestFeature::*)(BlockSource&,BlockPos const&,Random&) const;
-static_assert(std::is_same_v<decltype(&BonusChestFeature::$place),BonusPlaceSignature>);
-LL_TYPE_INSTANCE_HOOK(BonusPlaceProbe,ll::memory::HookPriority::Normal,BonusChestFeature,&BonusChestFeature::$place,bool,BlockSource& region,BlockPos const& pos,Random& random){
-    if(insideFill||bonusPlacement||fault.load()||!prepared||!self)return origin(region,pos,random);
+static_assert(std::is_same_v<decltype(&BonusChestFeature::place),BonusPlaceSignature>);
+constexpr ll::memory::SymbolView bonusPlaceSymbol{"?place@BonusChestFeature@@UEBA_NAEAVBlockSource@@AEBVBlockPos@@AEAVRandom@@@Z"};
+LL_STATIC_HOOK(BonusPlaceProbe,ll::memory::HookPriority::Normal,bonusPlaceSymbol,bool,BonusChestFeature const* feature,BlockSource& region,BlockPos const& pos,Random& random){
+    if(insideFill||bonusPlacement||fault.load()||!prepared||!self)return origin(feature,region,pos,random);
     bool claimed=false;
     struct Scope{bool* old;explicit Scope(bool& value):old(bonusPlacement){bonusPlacement=&value;}~Scope(){bonusPlacement=old;}} scope(claimed);
-    return origin(region,pos,random);
+    return origin(feature,region,pos,random);
 }
 LL_TYPE_STATIC_HOOK(LootFillProbe,ll::memory::HookPriority::Normal,Util::LootTableUtils,&Util::LootTableUtils::fillContainer,void,Level& level,Container& container,Random& random,std::string const& table,DimensionType dimension,Actor* actor){
     bool standard=table.starts_with("loot_tables/chests/");
@@ -282,13 +287,15 @@ public:
                 }
             }
             blockHooked=BlockUnpackProbe::hook()==0;
-            entityHooked=EntityUnpackProbe::hook()==0;
-            bonusHooked=BonusPlaceProbe::hook()==0;
+            entityHooked=entityUnpackSymbol.resolve(true)!=nullptr && EntityUnpackProbe::hook()==0;
+            bonusHooked=bonusPlaceSymbol.resolve(true)!=nullptr && BonusPlaceProbe::hook()==0;
             hooked=LootFillProbe::hook()==0;
             if(!hooked){if(bonusHooked){BonusPlaceProbe::unhook();bonusHooked=false;}if(entityHooked){EntityUnpackProbe::unhook();entityHooked=false;}if(blockHooked){BlockUnpackProbe::unhook();blockHooked=false;}}
             self->getLogger().info("[loot-write] provenance hooks block={} entity={} bonus={}",blockHooked,entityHooked,bonusHooked);
+            if(!entityHooked)self->getLogger().warn("[loot-write] optional entity-unpack symbol/hook unavailable; unmarked entity fills may be skipped");
+            if(!bonusHooked)self->getLogger().warn("[loot-write] optional bonus-placement symbol/hook unavailable; direct unmarked bonus fills may be skipped");
             if(!blockHooked)self->getLogger().warn("[loot-write] deferred block hook unavailable; unmarked block fills may be skipped");
-            self->getLogger().info("TACZ Loot Integration 1.0.0-dev.5: EXPERIMENTAL writer hook={} guns={} ammo={} regular gun%={} ammo%={} full-stack=true matching=true custom-tables={}",hooked,prepared->guns.size(),prepared->ammo.size(),settings.gunChance,settings.ammoChance,customTables.size());
+            self->getLogger().info("TACZ Loot Integration 1.0.0-dev.5.1: EXPERIMENTAL writer hook={} guns={} ammo={} regular gun%={} ammo%={} full-stack=true matching=true custom-tables={}",hooked,prepared->guns.size(),prepared->ammo.size(),settings.gunChance,settings.ammoChance,customTables.size());
             return hooked;
         }catch(std::exception const& e){disable();prepared.reset();self->getLogger().error("[loot-write] startup check failed: {}; inactive",e.what());return true;}
     }

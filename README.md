@@ -1,6 +1,8 @@
-# TACZ Loot Integration — 1.0.0-dev.5
+# TACZ Loot Integration — 1.0.0-dev.5.1
 
 **EXPERIMENTAL writer; not a tested production release. Use disposable worlds.**
+
+**Dev.5.1 linking hotfix:** resolves the two optional non-imported native functions by their exact MSVC symbols at runtime rather than linking to their SDK declarations. The block unpack hook and inventory writer are unchanged. Missing runtime symbols leave their optional paths inactive, with explicit warnings; native coverage and standalone bonus generation still need gameplay verification.
 
 A standalone LeviLamina companion, not a replacement for TACZ. Target SDK: LeviLamina 26.60.12, TACZ 1.2.0-beta.1, Windows x64 client and server. Do not update `tacz.dll` for this mod. Dev.2 was observed injecting a CZ 75 and 60 matching rounds into a Lootr-marked bonus chest. Dev.3 compiled but was not tested in-game. Dev.4 compiled and ran with three packs (133 guns, 62 ammo); the M9A4 and 60 rounds were visible to the player. The actorless, unmarked ruined portal fill was rejected by the old guard. Dev.5 changes the native eligibility layer; Windows compile and in-game validation are pending.
 
