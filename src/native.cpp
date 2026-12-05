@@ -34,6 +34,7 @@ ll::mod::NativeMod* self=nullptr;
 std::weak_ptr<ll::mod::Mod> taczMod;
 std::unique_ptr<Prepared> prepared;
 Settings settings;
+std::vector<std::string> customTables;
 std::atomic<unsigned> budget{128};
 std::atomic<bool> fault{false};
 thread_local bool insideFill=false;
@@ -347,7 +348,7 @@ std::vector<int> vacancies(std::vector<ItemStack> const& slots,int minSlot){
 }
 // Only merge plain, identical vanilla items; never alter tools, tagged items, TACZ items,
 // Lootr markers, or nonidentical aux values. Stage in copies before changing the container.
-void compactBonus(std::vector<ItemStack>& slots,int minSlot,int need,std::array<bool,27>& touched){
+void compactVanilla(std::vector<ItemStack>& slots,int minSlot,int need,std::array<bool,27>& touched){
     for(int j=int(slots.size())-1;j>=minSlot&&int(vacancies(slots,minSlot).size())<need;--j){
         auto& donor=slots[j];if(empty(donor)||donor.mUserData)continue;
         auto name=donor.getTypeName();if(!name.starts_with("minecraft:")||!donor.isStackable())continue;
@@ -387,8 +388,15 @@ void writeLoot(Container& container,std::string const& table,Actor* actor){
     // temporary chest: its hopper takes the first available item before the JS copy step.
     int minSlot=lootr?std::max(0,first+1):0;
     int need=int(result.rewards.size())+(lootr?1:0); // reserve a spare for hopper return
-    if(bonus&&int(vacancies(proposed,minSlot).size())<need)compactBonus(proposed,minSlot,need,touched);
+    if(int(vacancies(proposed,minSlot).size())<need)compactVanilla(proposed,minSlot,need,touched);
     auto freeSlots=vacancies(proposed,minSlot);
+    // If a rare regular gun cannot fit alongside its ammo, prioritize the ammo.
+    // Do not do this for starters: the pistol and ammunition are an atomic pair.
+    if(!bonus&&result.rewards.size()==2&&int(freeSlots.size())<need){
+        result.rewards.erase(result.rewards.begin());
+        --need;
+        if(logSample())self->getLogger().warn("[loot-write] gun skipped to prioritize guaranteed ammo table={}",table);
+    }
     if(int(freeSlots.size())<need){if(logSample())self->getLogger().warn("[loot-write] insufficient space; no changes table={} free={} available={} need={}",table,free,freeSlots.size(),need);return;}
     for(std::size_t i=0;i<result.rewards.size();++i){
         auto stack=makeCandidate(result.rewards[i]);
@@ -414,7 +422,7 @@ void writeLoot(Container& container,std::string const& table,Actor* actor){
     if(logSample())for(auto const& reward:result.rewards)self->getLogger().info("[loot-write] ADDED table={} id={} count={} marker={} actor={} (source container, copy/sync not yet verified)",table,reward.id,reward.count,marker,actor!=nullptr);
 }
 LL_TYPE_STATIC_HOOK(LootFillProbe,ll::memory::HookPriority::Normal,Util::LootTableUtils,&Util::LootTableUtils::fillContainer,void,Level& level,Container& container,Random& random,std::string const& table,DimensionType dimension,Actor* actor){
-    if(insideFill||fault.load()||!prepared||!self||!table.starts_with("loot_tables/chests/")||!table.ends_with(".json")){
+    if(insideFill||fault.load()||!prepared||!self||!(chestTable(table)||std::find(customTables.begin(),customTables.end(),table)!=customTables.end())){
         origin(level,container,random,table,dimension,actor);return;
     }
     auto host=ll::service::getLevel();
@@ -437,24 +445,32 @@ public:
     static Probe& instance(){static Probe p;return p;}
     bool load(){self=ll::mod::NativeMod::current().get();return self!=nullptr;}
     bool enable(){
-        budget=128;fault=false;settings=Settings{};
+        budget=128;fault=false;settings=Settings{};customTables.clear();
         try{
             auto mod=ll::mod::ModManagerRegistry::getInstance().getMod("tacz");
             if(!mod||!mod->getManifest().version||*mod->getManifest().version!=ll::data::Version{"1.2.0-beta.1"}){
                 self->getLogger().warn("[loot-write] exact TACZ 1.2.0-beta.1 required; inactive");return true;
             }
-            if(!verifyPack(mod->getModDir()/"gunpacks")){self->getLogger().warn("[loot-write] default gunpack verification failed; inactive (dev.2 only supports the supplied unmodified default pack)");return true;}
+            if(!verifyPack(mod->getModDir()/"gunpacks")){self->getLogger().warn("[loot-write] default gunpack verification failed; inactive (dev.3 only supports the supplied unmodified default pack)");return true;}
             prepared=std::make_unique<Prepared>(defaultRegistry());
             if(!prepared->valid||!prepared->starterReady){prepared.reset();self->getLogger().error("[loot-write] invalid embedded registry; inactive");return true;}
             taczMod=mod;
-            if(fs::is_regular_file(self->getModDir()/"TEST-GUARANTEED-REGULAR.txt")){settings.gunChance=100;settings.ammoChance=100;}
+            auto config=self->getModDir()/"CUSTOM-CHEST-TABLES.txt";
+            if(fs::is_regular_file(config)&&fs::file_size(config)<=65536){
+                std::ifstream input(config);std::string line;
+                while(customTables.size()<128&&std::getline(input,line)){
+                    if(!line.empty()&&line.back()=='\r')line.pop_back();
+                    if(validLootPath(line)&&std::find(customTables.begin(),customTables.end(),line)==customTables.end())customTables.push_back(line);
+                }
+            }
+            if(fs::is_regular_file(self->getModDir()/"TEST-GUARANTEED-REGULAR.txt"))settings.gunChance=100;
             hooked=LootFillProbe::hook()==0;
-            self->getLogger().info("TACZ Loot Integration 1.0.0-dev.2: EXPERIMENTAL writer hook={} guns={} ammo={} regular gun%={} ammo%={}",hooked,prepared->guns.size(),prepared->ammo.size(),settings.gunChance,settings.ammoChance);
+            self->getLogger().info("TACZ Loot Integration 1.0.0-dev.3: EXPERIMENTAL writer hook={} guns={} ammo={} regular gun%={} ammo%=100 full-stack=true matching=true custom-tables={}",hooked,prepared->guns.size(),prepared->ammo.size(),settings.gunChance,customTables.size());
             return hooked;
         }catch(std::exception const& e){prepared.reset();self->getLogger().error("[loot-write] startup check failed: {}; inactive",e.what());return true;}
     }
     bool disable(){fault=true;if(hooked){LootFillProbe::unhook();hooked=false;}return true;}
-    bool unload(){if(hooked)return false;prepared.reset();taczMod.reset();self=nullptr;return true;}
+    bool unload(){if(hooked)return false;prepared.reset();customTables.clear();taczMod.reset();self=nullptr;return true;}
 };
 } // namespace tli
 LL_REGISTER_MOD(tli::Probe,tli::Probe::instance());
