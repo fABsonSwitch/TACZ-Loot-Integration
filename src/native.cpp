@@ -298,7 +298,7 @@ using EntityOpenSignature=bool(ContainerComponent::*)(Actor&,Player&);
 static_assert(std::is_same_v<decltype(&ContainerComponent::openContainer),EntityOpenSignature>);
 LL_TYPE_INSTANCE_HOOK(EntityOpenProbe,ll::memory::HookPriority::Normal,ContainerComponent,&ContainerComponent::openContainer,bool,Actor& owner,Player& player){
     if(insideFill||fault.load()||!prepared||!self||mLootTable.get().empty())return origin(owner,player);
-    auto* ownerLevel=owner.mLevel.get();
+    auto* ownerLevel=owner.mLevel;
     auto* host=ownerLevel?ownerLevel->asLevel():nullptr;
     if(!host)return origin(owner,player);
     Container& container=mContainer.get();
@@ -319,7 +319,7 @@ using ChestOpenSignature=void(ChestBlockActor::*)(Actor&);
 static_assert(std::is_same_v<decltype(&ChestBlockActor::$startOpen),ChestOpenSignature>);
 LL_TYPE_INSTANCE_HOOK(ChestOpenProbe,ll::memory::HookPriority::Normal,ChestBlockActor,&ChestBlockActor::$startOpen,void,Actor& actor){
     if(!ready()||mLootTable.get().empty()){origin(actor);return;}
-    auto* actorLevel=actor.mLevel.get();
+    auto* actorLevel=actor.mLevel;
     auto* host=actorLevel?actorLevel->asLevel():nullptr;
     Container& container=static_cast<Container&>(*this);
     if(!host||!authority(*host)||!target(container)||(pending&&pending->level==host&&pending->container==&container)){origin(actor);return;}
@@ -361,7 +361,7 @@ using TableFillSignature=void(LootTable::*)(Container&,Random&,LootTableContext&
 static_assert(std::is_same_v<decltype(&LootTable::fill),TableFillSignature>);
 LL_TYPE_INSTANCE_HOOK(TableFillProbe,ll::memory::HookPriority::Normal,LootTable,&LootTable::fill,void,Container& container,Random& random,LootTableContext& context){
     if(!ready()){origin(container,random,context);return;}
-    auto* level=context.mLevel.get();
+    auto* level=context.mLevel;
     auto* host=level?level->asLevel():nullptr;
     if(!host||!authority(*host)||!target(container)){
         if(traceSample())self->getLogger().info("[trace] table-fill rejected host-or-container table={}",mDir.get());
@@ -377,11 +377,11 @@ LL_TYPE_INSTANCE_HOOK(TableFillProbe,ll::memory::HookPriority::Normal,LootTable,
     }
     std::string_view path=scoped?pending->table:std::string_view(dir);
     bool bonus=canonicalLootTable(path)==bonusTable&&bonusPlacement;
-    if(traceSample())self->getLogger().info("[trace] table-fill table={} dir={} scoped={} bonus-scope={} source-block={}",path,dir,scoped,bonus,context.mSourceBlockActor.get()!=nullptr);
+    if(traceSample())self->getLogger().info("[trace] table-fill table={} dir={} scoped={} bonus-scope={} source-block={}",path,dir,scoped,bonus,context.mSourceBlockActor!=nullptr);
     if(!allowedTable(path,scoped||bonus)){origin(container,random,context);return;}
     std::string table(path);
     FillGuard guard;
-    auto e=capture(container,scoped||bonus,context.mKillerPlayer.get()!=nullptr||context.mKilledActor.get()!=nullptr);
+    auto e=capture(container,scoped||bonus,context.mKillerPlayer!=nullptr||context.mKilledActor!=nullptr);
     if(scoped)e.repeated=!pending->claim();
     if(bonus){e.repeated=e.repeated||*bonusPlacement;*bonusPlacement=true;}
     origin(container,random,context);
