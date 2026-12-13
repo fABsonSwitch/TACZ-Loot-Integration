@@ -439,8 +439,8 @@ public:
         budget=128;traceBudget=256;validationBudget=24;fault=false;settings=Settings{};customTables.clear();
         try{
             auto mod=ll::mod::ModManagerRegistry::getInstance().getMod("tacz");
-            if(!mod||!mod->getManifest().version||*mod->getManifest().version!=ll::data::Version{"1.2.0-beta.1"}){
-                self->getLogger().warn("[loot-write] exact TACZ 1.2.0-beta.1 required; inactive");return true;
+            if(!mod||!mod->getManifest().version||(*mod->getManifest().version!=ll::data::Version{"1.2.0-beta.1"}&&*mod->getManifest().version!=ll::data::Version{"1.2.0-beta.3"})){
+                self->getLogger().warn("[loot-write] TACZ metadata/NBT contract not validated for this version; inactive");return true;
             }
             auto warn=[](std::string const& msg){if(logSample())self->getLogger().warn("[registry] {}",msg);};
             config=readConfig(self->getModDir(),warn);settings=config.loot;
@@ -474,7 +474,7 @@ public:
             if(!tableFillHooked)self->getLogger().warn("[loot-write] lower table-fill hook unavailable; direct materialization may be missed");
             if(!chestOpenHooked)self->getLogger().warn("[loot-write] chest-open scope unavailable; inlined deferred paths may be missed");
             if(!blockHooked)self->getLogger().warn("[loot-write] deferred block hook unavailable; unmarked block fills may be skipped");
-            self->getLogger().info("TACZ Loot Integration 1.0.0-rc.2 standalone-fill-fix: writer hook={} lower-fill={} chest-open={} guns={} ammo={} regular gun%={} ammo%={} starter={} standard={} custom={} debug={} custom-tables={}",hooked,tableFillHooked,chestOpenHooked,prepared->guns.size(),prepared->ammo.size(),settings.gunChance,settings.ammoChance,settings.starter,config.vanilla,config.custom,config.debug,customTables.size());
+            self->getLogger().info("TACZ Loot Integration 1.0.0-rc.3 beta.3 compatibility candidate: writer hook={} lower-fill={} chest-open={} guns={} ammo={} regular gun%={} ammo%={} starter={} standard={} custom={} debug={} custom-tables={}",hooked,tableFillHooked,chestOpenHooked,prepared->guns.size(),prepared->ammo.size(),settings.gunChance,settings.ammoChance,settings.starter,config.vanilla,config.custom,config.debug,customTables.size());
             return hooked;
         }catch(std::exception const& e){disable();prepared.reset();self->getLogger().error("[loot-write] startup check failed: {}; inactive",e.what());return true;}
     }
